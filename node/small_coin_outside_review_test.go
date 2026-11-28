@@ -152,7 +152,7 @@ func TestACoinOfAFewUnitsIsSetAsideWholeAndThenTaken(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			_, _, owner, err := GenerateKeyPair()
+			ownerPrivate, ownerPublic, owner, err := GenerateKeyPair()
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -179,12 +179,23 @@ func TestACoinOfAFewUnitsIsSetAsideWholeAndThenTaken(t *testing.T) {
 			if len(coins) != 1 || coins[0].Amount.Units() != units || coins[0].HeldUnits != units || coins[0].SweepAt != 12 {
 				t.Fatalf("at its first date the wallet is offered %+v; want the coin of %d units, all set aside, with block 12 as its date", coins, units)
 			}
+			// Its owner can still take it back: the wallet builds a renewal
+			// with no fee, and the rules accept it. (It is not mined here,
+			// so that the coin goes on to its second date.)
+			renewal, err := BuildSignedRenewal(ownerPrivate, ownerPublic, 0, coins)
+			if err != nil {
+				t.Fatalf("the wallet could not renew a coin of %d units set aside whole: %v", units, err)
+			}
+			if verdict := verdictOnTransfer(t, renewal); verdict != nil {
+				t.Errorf("the rules refuse the renewal of a coin of %d units set aside whole: %v", units, verdict)
+			}
 
 			// Its second date.
 			mineTo(t, timestamp, 11, testAddress("other"))
 			nothingCreatedOrLost(t, "at block 11")
 			atEleven, vaultBefore, fromOthers := coinSetFingerprint(), vaultRecord(t), setAsideOnOtherCoinsOfAge(t, key, 7)
 			mineNext(t, timestamp, testAddress("other")) // block 12
+			tip, atTwelve := GetLatestBlockInternal(), coinSetFingerprint()
 			if _, still := everyStoredCoin(t)[key]; still {
 				t.Fatal("at its second date the coin is still in the coin set")
 			}
@@ -205,6 +216,19 @@ func TestACoinOfAFewUnitsIsSetAsideWholeAndThenTaken(t *testing.T) {
 			}
 			wantCoin(t, "with block 12 removed", owner, 0, units, 7)
 			nothingCreatedOrLost(t, "with block 12 removed")
+
+			// Putting block 12 back takes the coin again, and the coins are
+			// what they were after it the first time.
+			StateMutex.Lock()
+			restoreChainLocked(11, removed)
+			StateMutex.Unlock()
+			if GetLatestBlockInternal().Hash != tip.Hash || coinSetFingerprint() != atTwelve {
+				t.Fatal("putting block 12 back did not give back the same chain and coins")
+			}
+			if _, still := everyStoredCoin(t)[key]; still {
+				t.Error("with block 12 put back the coin is in the coin set again")
+			}
+			nothingCreatedOrLost(t, "with block 12 put back")
 		})
 	}
 }
@@ -250,6 +274,11 @@ func TestARecordOfTheOlderProgramIsReadAndItsCoinFoundAgain(t *testing.T) {
 	}
 	wantCoin(t, "as the older program left it", owner, 12000, 0, 12)
 	nothingCreatedOrLost(t, "with the older program's record")
+	// The check a node makes of its coins when it starts passes on this
+	// state, as it did under the older program.
+	if err := GlobalBoltEngine.View(func(dbTx *bbolt.Tx) error { return storedCoinsAddUp(dbTx, 12) }); err != nil {
+		t.Errorf("the check at start refuses the coins as the older program left them: %v", err)
+	}
 	err = GlobalBoltEngine.View(func(dbTx *bbolt.Tx) error {
 		records, err := loadSweepRecords(dbTx, 12)
 		if err != nil {
@@ -353,4 +382,54 @@ func TestAnOwnerSeesAndRenewsACoinSetAsideWholeThroughTheNode(t *testing.T) {
 	mineNext(t, timestamp, testAddress("other"), chosen...) // block 8
 	wantCoin(t, "after the renewal was mined", owner, 10000, 0, 8)
 	nothingCreatedOrLost(t, "after the renewal was mined")
+}
+
+// A coin set aside whole has an amount of nought. Alone it cannot pay a fee,
+// because nothing would be left for a coin; with no fee it can be sent, all
+// of it, to another address. Spent together with a larger coin it can pay a
+// fee, and its owner gets all of it in the coin that comes back. The spent
+// coin is then no business of the sweep at its old second date.
+func TestACoinSetAsideWholeIsSpentWithAnotherCoinAndAFee(t *testing.T) {
+	timestamp, privateKey, publicKey, owner := aSmallCoin(t, 10000)
+	mineTo(t, timestamp, 7, testAddress("other"))
+	wantCoin(t, "at its first date", owner, 0, 10000, 7)
+	smallKey, _ := theCoinOf(t, owner)
+	const fee = int64(1000)
+
+	if _, err := BuildSignedRenewal(privateKey, publicKey, fee, ListSpendableCoins(owner)); err == nil {
+		t.Error("a transfer of the small coin alone with a fee was built; it would leave a coin under the smallest allowed")
+	}
+	away, err := BuildSignedTransfer(privateKey, publicKey, testAddress("friend"), 10000, 0, ListSpendableCoins(owner))
+	if err != nil {
+		t.Fatalf("the small coin could not be sent whole to another address with no fee: %v", err)
+	}
+	if verdict := verdictOnTransfer(t, away); verdict != nil {
+		t.Errorf("the rules refuse the small coin sent whole to another address: %v", verdict)
+	}
+
+	// The owner wins a block, and so has a large coin beside the small one.
+	mineNext(t, timestamp, owner) // block 8
+	coins := ListSpendableCoins(owner)
+	if len(coins) != 2 {
+		t.Fatalf("the owner is offered %d coins; want the small one and the reward", len(coins))
+	}
+	total := coins[0].Amount.Units() + coins[1].Amount.Units()
+	both, err := BuildSignedCombine(privateKey, publicKey, fee, coins)
+	if err != nil {
+		t.Fatalf("the small coin could not be spent with a larger one and a fee: %v", err)
+	}
+	if verdict := verdictOnTransfer(t, both); verdict != nil {
+		t.Fatalf("the rules refuse the small coin spent with a larger one and a fee: %v", verdict)
+	}
+	mineNext(t, timestamp, testAddress("other"), both) // block 9
+	wantCoin(t, "after the two were spent together", owner, total-fee, 0, 9)
+	nothingCreatedOrLost(t, "after the two were spent together")
+
+	// Block 12 was the small coin's second date. It was spent at block 9.
+	mineTo(t, timestamp, 12, testAddress("other"))
+	if recorded, _ := sweepRecordOf(12, smallKey); recorded {
+		t.Error("block 12's sweep recorded the small coin, which was spent at block 9")
+	}
+	wantCoin(t, "after the small coin's old second date", owner, total-fee, 0, 9)
+	nothingCreatedOrLost(t, "after the small coin's old second date")
 }
