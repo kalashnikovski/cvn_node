@@ -219,18 +219,33 @@ func textWalletSend(ask func(string) string, reader *bufio.Reader) {
 // aside and until when it can be taken back, and when the oldest coin that
 // has nothing set aside reaches its date. Coins made by one transfer share
 // a date, so the oldest can be several, some losing a fifth and some too
-// small for that: the line then says both. It says nothing when no coin
-// has a date.
+// small for that: the line then says both. Of a coin with something set
+// aside it also says what the coin's next date sets aside out of the rest
+// of it. It says nothing when no coin has a date.
 func describeCoinDates(coins []SpendableCoin, height int64, heightKnown bool) []string {
 	var setAside, takeBackBy, nextFirstDate int64
 	// Of the coins of that date: one loses a fifth; one is too small to
 	// lose a fifth, so all of it is set aside. Both can be true.
 	nextTakesAFifth, nextIsSetAsideWhole := false, false
+	// Of the coins with something set aside: at its next date such a coin
+	// has a new part set aside out of what is left of it, a fifth, or all
+	// of it where that is too small to lose a fifth. Both can be true. A
+	// coin set aside whole has nothing left, and is neither.
+	restLosesAFifth, restIsSetAsideWhole := false, false
 	for _, coin := range coins {
 		if coin.HeldUnits > 0 {
 			setAside += coin.HeldUnits
 			if coin.SweepAt > 0 && (takeBackBy == 0 || coin.SweepAt < takeBackBy) {
 				takeBackBy = coin.SweepAt
+			}
+			// Amount is what spending the coin gives, so what is left of
+			// the coin is that less what is set aside on it.
+			if rest := coin.Amount.Units() - coin.HeldUnits; rest > 0 && coin.SweepAt > 0 && sweepEnabled() {
+				if _, left := sweepAmounts(rest); left == 0 {
+					restIsSetAsideWhole = true
+				} else {
+					restLosesAFifth = true
+				}
 			}
 		} else if coin.SweepAt > 0 && (nextFirstDate == 0 || coin.SweepAt <= nextFirstDate) {
 			if coin.SweepAt != nextFirstDate {
@@ -259,9 +274,18 @@ func describeCoinDates(coins []SpendableCoin, height int64, heightKnown bool) []
 	}
 	var lines []string
 	if setAside > 0 {
+		afterItsDate := "After a coin's date, what was set aside on it goes to the vault"
+		switch {
+		case restLosesAFifth && restIsSetAsideWhole:
+			afterItsDate += ", and a fifth of what is left of the coin is set aside in its place, or all of it where that is too small to lose a fifth"
+		case restIsSetAsideWhole:
+			afterItsDate += ", and all of what is left of the coin is set aside in its place, because it is too small to lose a fifth"
+		case restLosesAFifth:
+			afterItsDate += ", and a fifth of what is left of the coin is set aside in its place"
+		}
 		lines = append(lines,
 			fmt.Sprintf("%s CVN of this was set aside at a seven-year date. It is still yours.", FormatUnits(setAside)),
-			fmt.Sprintf("To keep it, spend or renew each coin it is on before that coin's next date. The earliest: before the end of block #%d%s. After a coin's date, what was set aside on it goes to the vault.", takeBackBy, when(takeBackBy)))
+			fmt.Sprintf("To keep it, spend or renew each coin it is on before that coin's next date. The earliest: before the end of block #%d%s. %s.", takeBackBy, when(takeBackBy), afterItsDate))
 	}
 	if nextFirstDate > 0 {
 		whose, what, unless := "Oldest coin", "a fifth of it is set aside", "unless it is spent before then"

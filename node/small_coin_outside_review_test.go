@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"go.etcd.io/bbolt"
@@ -432,4 +433,200 @@ func TestACoinSetAsideWholeIsSpentWithAnotherCoinAndAFee(t *testing.T) {
 	}
 	wantCoin(t, "after the small coin's old second date", owner, total-fee, 0, 9)
 	nothingCreatedOrLost(t, "after the small coin's old second date")
+}
+
+// TESTS ADDED AFTER THE SECOND OUTSIDE REVIEW
+//
+// The second reviewer found one fault, in the wallet's words: of a coin with
+// something set aside the wallet said only that this goes to the vault at the
+// coin's next date, and not what that date sets aside out of the rest of the
+// coin. It also showed that no test held what is said of a node that changes
+// from the older program to this one late.
+
+// At the next date of a coin with something set aside, that part goes to the
+// vault and a new part is set aside out of what is left of the coin: a fifth,
+// or all of it where that is too small to lose a fifth. The wallet says which.
+// Of a coin set aside whole nothing is left, and the wallet adds nothing.
+func TestTheWalletSaysWhatIsSetAsideOutOfTheRestOfACoinAtItsNextDate(t *testing.T) {
+	startSweepChain(t)
+	const (
+		aFifth = "goes to the vault, and a fifth of what is left of the coin is set aside in its place"
+		all    = "goes to the vault, and all of what is left of the coin is set aside in its place, because it is too small to lose a fifth"
+		either = "a fifth of what is left of the coin is set aside in its place, or all of it where that is too small to lose a fifth"
+	)
+	// A coin as the wallet is given it: `spend` is what spending it gives,
+	// with the `held` units set aside on it counted in.
+	coin := func(name string, spend, held int64) SpendableCoin {
+		return SpendableCoin{TxID: "TX_" + name, Index: 0, Amount: UnitsAmount(spend), HeldUnits: held, SweepAt: 12}
+	}
+	smallRest := coin("small rest", 15000, 3000)
+	largeRest := coin("large rest", cvn("50"), cvn("10"))
+	setAsideWhole := coin("whole", 10000, 10000)
+	for _, c := range []struct {
+		name      string
+		coins     []SpendableCoin
+		want, not []string
+	}{
+		{"a rest of 12,000 units", []SpendableCoin{smallRest}, []string{all, "block #12"}, []string{"a fifth of what is left"}},
+		{"a rest of 12,498 units, the largest that cannot lose a fifth", []SpendableCoin{coin("12498", 12498+3124, 3124)}, []string{all}, []string{"a fifth of what is left"}},
+		{"a rest of 12,499 units, the smallest that can", []SpendableCoin{coin("12499", 12499+3124, 3124)}, []string{aFifth + "."}, []string{"all of"}},
+		{"a rest of 40 CVN", []SpendableCoin{largeRest}, []string{aFifth + "."}, []string{"all of"}},
+		{"a small rest and a large one", []SpendableCoin{smallRest, largeRest}, []string{either}, []string{all}},
+		{"a large rest and a small one", []SpendableCoin{largeRest, smallRest}, []string{either}, []string{all}},
+		{"a coin set aside whole", []SpendableCoin{setAsideWhole}, []string{"goes to the vault."}, []string{"what is left"}},
+		{"a coin set aside whole and a small rest", []SpendableCoin{setAsideWhole, smallRest}, []string{all}, []string{"a fifth of what is left"}},
+		{"a coin set aside whole and a large rest", []SpendableCoin{largeRest, setAsideWhole}, []string{aFifth + "."}, []string{"all of"}},
+	} {
+		lines := strings.Join(describeCoinDates(c.coins, 11, true), "\n")
+		for _, want := range c.want {
+			if !strings.Contains(lines, want) {
+				t.Errorf("%s: the wallet says:\n%s\nwant it to say %q", c.name, lines, want)
+			}
+		}
+		for _, not := range c.not {
+			if strings.Contains(lines, not) {
+				t.Errorf("%s: the wallet says:\n%s\nwant it not to say %q", c.name, lines, not)
+			}
+		}
+	}
+}
+
+// The same on a chain, with the case the reviewer proved: a coin of 15000
+// units keeps 12000 at its first date with 3000 set aside. One block before
+// its second date the wallet says that the 3000 go to the vault and that all
+// of what is left is set aside, and that is what block 12 does. After it the
+// coin is set aside whole, nothing is left of it, and the wallet says only
+// where what is set aside goes. Such a coin, being above the smallest coin
+// allowed, can pay a fee alone out of what it has above that, and no more.
+func TestTheWalletSaysAllThatIsLeftOfASmallCoinIsSetAsideAtItsSecondDate(t *testing.T) {
+	timestamp, privateKey, publicKey, owner := aSmallCoin(t, 15000)
+	mineTo(t, timestamp, 11, testAddress("other"))
+	wantCoin(t, "one block before its second date", owner, 12000, 3000, 7)
+	lines := strings.Join(describeCoinDates(ListSpendableCoins(owner), 11, true), "\n")
+	for _, want := range []string{"0.00003 CVN of this was set aside", "before the end of block #12", "goes to the vault, and all of what is left of the coin is set aside in its place"} {
+		if !strings.Contains(lines, want) {
+			t.Errorf("one block before the second date the wallet says:\n%s\nwant it to say %q", lines, want)
+		}
+	}
+
+	mineNext(t, timestamp, testAddress("other")) // block 12
+	wantCoin(t, "at its second date", owner, 0, 12000, 12)
+	lines = strings.Join(describeCoinDates(ListSpendableCoins(owner), 12, true), "\n")
+	for _, want := range []string{"0.00012 CVN of this was set aside", "before the end of block #17", "goes to the vault."} {
+		if !strings.Contains(lines, want) {
+			t.Errorf("after the second date the wallet says:\n%s\nwant it to say %q", lines, want)
+		}
+	}
+	if strings.Contains(lines, "what is left") {
+		t.Errorf("after the second date the wallet says:\n%s\nnothing is left of the coin, so it should not speak of what is left", lines)
+	}
+
+	// 12000 units are 2000 above the smallest coin allowed.
+	renewal, err := BuildSignedRenewal(privateKey, publicKey, 2000, ListSpendableCoins(owner))
+	if err != nil {
+		t.Fatalf("a coin of 12000 units set aside whole could not pay a fee of 2000 alone: %v", err)
+	}
+	if verdict := verdictOnTransfer(t, renewal); verdict != nil {
+		t.Errorf("the rules refuse a coin of 12000 units set aside whole that pays a fee of 2000 alone: %v", verdict)
+	}
+	if _, err := BuildSignedRenewal(privateKey, publicKey, 2001, ListSpendableCoins(owner)); err == nil {
+		t.Error("a coin of 12000 units paid a fee of 2001 alone; that would leave a coin under the smallest allowed")
+	}
+}
+
+// The program before this rule passed over a coin too small to lose a fifth
+// and wrote nothing of it at its date. A node that ran that program past such
+// a date and then changes to this one, on the same chain file, holds the coin
+// as it was made, with no record of it at any date. This is what is said of
+// such a node, held here so that it stays true or is seen to change:
+// the checks at start and the quick check of a copy pass; the coin is told
+// to its owner with a date already past; no later date finds it; its owner
+// can still spend it, and the new coin is then found at its own date; and the
+// full check of a copy, which works every block out again, refuses the chain.
+//
+// The older program's state is made without that program. One block before
+// its date the coin's age is written as a block that did not make it, which
+// the sweep passes over, and after the block one interval later the age is
+// put right. The blocks are those both programs make, and the coins are then
+// as the older program left them.
+func TestACoinTheOlderProgramPassedOverIsNotFoundAfterALateChangeOfProgram(t *testing.T) {
+	timestamp, privateKey, publicKey, owner := aSmallCoin(t, 10000) // first date block 7
+	key, _ := theCoinOf(t, owner)
+	genesis := buildGenesisBlock().Hash
+	writeAge := func(age int64) {
+		t.Helper()
+		err := GlobalBoltEngine.Update(func(dbTx *bbolt.Tx) error {
+			raw, err := json.Marshal(UTXORecord{Amount: UnitsAmount(10000), Recipient: owner, Age: age})
+			if err != nil {
+				return err
+			}
+			return dbTx.Bucket(utxoBucket).Put([]byte(key), raw)
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	notRecordedAt := func(heights ...int64) {
+		t.Helper()
+		for _, height := range heights {
+			if recorded, _ := sweepRecordOf(height, key); recorded {
+				t.Errorf("block %d's sweep recorded the coin; the older program's state has no record of it", height)
+			}
+		}
+	}
+
+	mineTo(t, timestamp, 6, testAddress("other"))
+	writeAge(3)
+	mineTo(t, timestamp, 12, testAddress("other")) // past both of its dates
+	writeAge(2)
+	wantCoin(t, "as the older program left it", owner, 10000, 0, 2)
+	notRecordedAt(7, 12)
+	nothingCreatedOrLost(t, "as the older program left it")
+
+	// The check a node makes of its coins at start, and a backup with its
+	// quick check, pass.
+	if err := GlobalBoltEngine.View(func(dbTx *bbolt.Tx) error { return storedCoinsAddUp(dbTx, 12) }); err != nil {
+		t.Errorf("the check at start refuses the coins as the older program left them: %v", err)
+	}
+	backup, _, err := writeBackup(filepath.Join(t.TempDir(), "backups"), 7)
+	if err != nil {
+		t.Fatalf("a backup of the chain as the older program left it did not pass its own check: %v", err)
+	}
+	if _, err := checkChainFile(backup, genesis); err != nil {
+		t.Errorf("the quick check refuses the chain as the older program left it: %v", err)
+	}
+
+	// The owner is told of the coin, with a date already past.
+	coins := ListSpendableCoins(owner)
+	if len(coins) != 1 || coins[0].Amount.Units() != 10000 || coins[0].HeldUnits != 0 || coins[0].SweepAt != 7 {
+		t.Fatalf("the owner is told of %+v; want the one coin of 10000 units with the date of block 7", coins)
+	}
+
+	// No later date finds it.
+	mineTo(t, timestamp, 22, testAddress("other"))
+	wantCoin(t, "three dates on", owner, 10000, 0, 2)
+	notRecordedAt(17, 22)
+	nothingCreatedOrLost(t, "three dates on")
+
+	// It is still its owner's to spend, and the new coin has a date of its
+	// own at which this program finds it.
+	renewal, err := BuildSignedRenewal(privateKey, publicKey, 0, ListSpendableCoins(owner))
+	if err != nil {
+		t.Fatalf("the owner could not renew the coin the older program passed over: %v", err)
+	}
+	mineNext(t, timestamp, testAddress("other"), renewal) // block 23
+	wantCoin(t, "after its owner renewed it", owner, 10000, 0, 23)
+	mineTo(t, timestamp, 28, testAddress("other"))
+	wantCoin(t, "at the new coin's date", owner, 0, 10000, 28)
+	nothingCreatedOrLost(t, "at the new coin's date")
+
+	// The full check works every block out again under this program's rule,
+	// which takes the coin at block 12, and so finds a coin in the file that
+	// its blocks do not account for.
+	closeTheEngine(t)
+	if _, err := replayChainFile(backup, genesis); err == nil {
+		t.Error("the full check passed a chain file that holds a coin this program's rule took at block 12")
+	} else if !strings.Contains(err.Error(), "the file holds a coin") || !strings.Contains(err.Error(), key) {
+		t.Errorf("the full check refused the chain file, but not for the coin: %v", err)
+	}
 }
