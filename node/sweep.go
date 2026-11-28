@@ -23,8 +23,10 @@ import (
 //   - the coin's age is reset to that block, so it is next looked at one
 //     interval later;
 //   - a coin so small that what remained would be below the minimum output
-//     size has no new fifth taken from it. If nothing was set aside on it
-//     either, it is left exactly as it is, then and later.
+//     size is set aside whole: its amount becomes nought and all of it
+//     waits on the coin for its owner, like any fifth. One interval later,
+//     if nobody has come for it, all of it goes to the vault and the coin
+//     is gone from the coin set. No coin is left to lie there for ever.
 //
 // Spending a coin, to anyone including its own owner, spends its amount and
 // whatever is set aside on it together, and creates new coins with a fresh
@@ -33,6 +35,8 @@ import (
 // missed a date has a whole further interval in which spending the coin
 // takes the fifth back. Only what nobody comes for is returned to
 // circulation through the vault, one interval after it was set aside.
+// The same holds for the smallest coin: it is first set aside, whole, and
+// only one interval after that is it taken.
 //
 // At every sweep a coin's amount is what it would be if the fifth went
 // straight to the vault, as it once did. What differs is when the vault
@@ -54,7 +58,9 @@ type SweptCoin struct {
 	Key    string     `json:"key"`
 	Before UTXORecord `json:"before"`
 	// Kept is true when the coin still exists after the sweep, with a
-	// reduced amount and a new age. It always does: no coin is swept whole.
+	// reduced amount and a new age. It is false for a coin the sweep took
+	// off the coin set: one that was set aside whole an interval ago, and
+	// that nobody came for. Such a coin has no later date.
 	Kept bool `json:"kept"`
 }
 
@@ -64,13 +70,20 @@ func sweepEnabled() bool {
 	return economics != nil && economics.SweepIntervalBlocks > 0 && economics.SweepDivisor > 0
 }
 
-// sweepAmounts splits a coin of `units` into the part swept into the vault
-// and the part the coin keeps.
+// sweepAmounts splits the amount of a coin, `units`, into the part a sweep
+// sets aside on the coin for its owner and the part that stays its amount.
 //
-// A coin so small that what it kept would be less than the smallest coin
-// allowed is left alone: nothing is taken from it, and it is not looked at
-// again. An earlier form of the rule took such a coin whole, which took
-// everything from the smallest holdings while taking a fifth from the rest.
+// A coin so small that what stayed would be less than the smallest coin
+// allowed is set aside whole: nothing stays, and all of it waits one more
+// interval for its owner, like any fifth. An amount of nought has nothing
+// to set aside.
+//
+// The rule has had two earlier forms. The first sent such a coin to the
+// vault at once, which took everything from the smallest holdings, with no
+// time to take it back, while taking a fifth from the rest. The second left
+// such a coin alone for good, so the record of every small coin whose key
+// is lost stayed in every node for ever. This one gives the smallest coin
+// the same time as any other and still ends with the record gone.
 func sweepAmounts(units int64) (swept, kept int64) {
 	if units <= 0 {
 		return 0, 0
@@ -78,7 +91,7 @@ func sweepAmounts(units int64) (swept, kept int64) {
 	swept = units / Params.Economics.SweepDivisor
 	kept = units - swept
 	if kept < minimumOutputUnits() {
-		return 0, units
+		return units, 0
 	}
 	return swept, kept
 }
@@ -135,9 +148,9 @@ func storeSweepRecords(dbTx *bbolt.Tx, height int64, records []SweptCoin) error 
 
 // applySweep sweeps every coin that reaches the sweep age at `block`. It must
 // run in the write transaction that stores the block, after the block's own
-// coins have been written. It returns the units that go to the vault (the
-// fifths set aside one interval ago and not taken back; never the fifths it
-// sets aside now) and whether it changed any coin.
+// coins have been written. It returns the units that go to the vault (what
+// was set aside one interval ago and not taken back; never what it sets
+// aside now) and whether it changed any coin.
 func applySweep(dbTx *bbolt.Tx, bUTXO *bbolt.Bucket, block Block) (toVaultUnits int64, changedCoins bool, err error) {
 	if !sweepEnabled() {
 		return 0, false, nil
@@ -204,25 +217,36 @@ func applySweep(dbTx *bbolt.Tx, bUTXO *bbolt.Bucket, block Block) (toVaultUnits 
 		// What was set aside one interval ago was not taken back: it is the
 		// vault's now.
 		expired := coin.HeldUnits
-		// A new fifth is set aside, unless the coin is too small for one
-		// (swept is then nought and kept is the whole amount).
+		// A new part is set aside: a fifth, or all of a coin too small to
+		// lose a fifth and still be a coin (kept is then nought).
 		swept, kept := sweepAmounts(coin.Amount.Units())
 		if expired == 0 && swept == 0 {
-			continue // too small, and nothing set aside: left as it is
+			// Cannot arise: no rule makes a coin worth nothing, and this
+			// function takes a coin off the set when nothing is left of it.
+			return 0, false, fmt.Errorf("coin %s is recorded as worth nothing, which cannot be: this node's database is damaged", key)
 		}
-		after, marshalErr := json.Marshal(UTXORecord{Amount: UnitsAmount(kept), Recipient: coin.Recipient, Age: block.Index, HeldUnits: swept})
-		if marshalErr != nil {
-			return 0, false, marshalErr
-		}
-		if err := bUTXO.Put([]byte(key), after); err != nil {
+		stays := kept > 0 || swept > 0
+		if stays {
+			after, marshalErr := json.Marshal(UTXORecord{Amount: UnitsAmount(kept), Recipient: coin.Recipient, Age: block.Index, HeldUnits: swept})
+			if marshalErr != nil {
+				return 0, false, marshalErr
+			}
+			if err := bUTXO.Put([]byte(key), after); err != nil {
+				return 0, false, err
+			}
+		} else if err := bUTXO.Delete([]byte(key)); err != nil {
+			// All of the coin was set aside one interval ago and nobody
+			// came for it. It is the vault's now, and nothing is left to
+			// keep a record of.
 			return 0, false, err
 		}
 		if toVaultUnits, err = addUnits(toVaultUnits, expired); err != nil {
 			return 0, false, err
 		}
 		// Kept is what brings the coin up again one interval later; the
-		// whole coin as it was is what lets the sweep be undone.
-		records = append(records, SweptCoin{Key: key, Before: coin, Kept: true})
+		// whole coin as it was is what lets the sweep be undone, and what
+		// puts back a coin the sweep took off the set.
+		records = append(records, SweptCoin{Key: key, Before: coin, Kept: stays})
 	}
 	return toVaultUnits, len(records) > 0, storeSweepRecords(dbTx, block.Index, records)
 }
@@ -253,15 +277,12 @@ func undoSweep(dbTx *bbolt.Tx, bUTXO *bbolt.Bucket, height int64) error {
 }
 
 // nextSweepHeight is the block at whose end the sweep will next change a
-// coin if it has not been spent by then: a fifth of it set aside, or the
-// fifth already set aside sent to the vault, or both. It is 0 when nothing
-// will happen to the coin: on a network that does not sweep, and for a coin
-// that has nothing set aside and is too small for a fifth to be taken.
+// coin if it has not been spent by then: a fifth of it set aside (all of
+// it, if it is too small to lose a fifth), or what is already set aside
+// sent to the vault, or both. Every coin has such a block. It is 0 only on
+// a network that does not sweep, and for the coin of the first block.
 func nextSweepHeight(coin UTXORecord) int64 {
 	if !sweepEnabled() || coin.Age < 1 {
-		return 0
-	}
-	if swept, _ := sweepAmounts(coin.Amount.Units()); swept == 0 && coin.HeldUnits == 0 {
 		return 0
 	}
 	return coin.Age + Params.Economics.SweepIntervalBlocks

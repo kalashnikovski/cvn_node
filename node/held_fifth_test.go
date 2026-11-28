@@ -304,81 +304,7 @@ func TestATransferSignedBeforeADate(t *testing.T) {
 	}
 }
 
-// A small coin. At its first date a fifth is set aside like any other. At
-// its second, what it would keep after another fifth is less than the
-// smallest coin allowed, so no new fifth is taken; the fifth set aside seven
-// years before goes to the vault, as every such fifth does. After that
-// nothing more is ever taken from it.
-func TestASmallCoinLosesOnlyTheFifthSetAside(t *testing.T) {
-	timestamp := startSweepChain(t)
-	privateKey, publicKey, owner, err := GenerateKeyPair()
-	if err != nil {
-		t.Fatal(err)
-	}
-	tiny := testAddress("tiny")
-	mineNext(t, timestamp, owner) // block 1
-	// Block 2: a coin of 0.00015 CVN. A fifth is 0.00003, leaving 0.00012,
-	// which is still a coin; a fifth of that would leave 0.000096, which
-	// is not.
-	pay, err := BuildSignedTransfer(privateKey, publicKey, tiny, 15000, 0, ListSpendableCoins(owner))
-	if err != nil {
-		t.Fatal(err)
-	}
-	mineNext(t, timestamp, testAddress("other"), pay)
-	wantCoin(t, "when made", tiny, 15000, 0, 2)
-	key, _ := theCoinOf(t, tiny)
-	sweptAt := func(height int64) bool {
-		found := false
-		_ = GlobalBoltEngine.View(func(dbTx *bbolt.Tx) error {
-			for _, record := range mustLoadSweepRecords(dbTx, height) {
-				if record.Key == key {
-					found = true
-				}
-			}
-			return nil
-		})
-		return found
-	}
-
-	mineTo(t, timestamp, 7, testAddress("other")) // first date
-	wantCoin(t, "after its first date", tiny, 12000, 3000, 7)
-	// Between its dates the wallet is offered it whole, with its date, and
-	// renewing takes it in: its owner can still take the fifth back.
-	if coins := ListSpendableCoins(tiny); len(coins) != 1 || coins[0].Amount.Units() != 15000 || coins[0].HeldUnits != 3000 || coins[0].SweepAt != 12 {
-		t.Errorf("between its dates the wallet is offered %+v; want the coin at 0.00015 CVN with 0.00003 set aside and block 12 as its date", coins)
-	} else if groups := planRenewal(coins, 7, renewHorizonBlocks); len(groups) != 1 || len(groups[0]) != 1 {
-		t.Errorf("renewing would not take in the small coin with a fifth set aside: %+v", groups)
-	}
-	mineTo(t, timestamp, 11, testAddress("other"))
-	vaultBefore := vaultRecord(t)
-	expiringFromOthers := int64(0)
-	for k, coin := range everyStoredCoin(t) {
-		if k != key && coin.Age == 7 { // other coins whose second date is also block 12
-			expiringFromOthers += coin.Held
-		}
-	}
-	mineNext(t, timestamp, testAddress("other")) // block 12: its second date
-	wantCoin(t, "after its second date", tiny, 12000, 0, 12)
-	if !sweptAt(12) {
-		t.Error("block 12's sweep does not record the small coin; removing the block could not put its fifth back")
-	}
-	if got := vaultRecord(t) - vaultBefore - expiringFromOthers; got != 3000 {
-		t.Errorf("the vault received %d units from the small coin at its second date; want the 3000 that were set aside", got)
-	}
-	nothingCreatedOrLost(t, "after the small coin's second date")
-
-	// Its third date and its fourth: nothing happens to it.
-	mineTo(t, timestamp, 22, testAddress("other"))
-	wantCoin(t, "two dates later", tiny, 12000, 0, 12)
-	if sweptAt(17) || sweptAt(22) {
-		t.Error("a small coin with nothing set aside was swept again")
-	}
-	// The wallet is shown no date for it: nothing will happen to it.
-	if coins := ListSpendableCoins(tiny); len(coins) != 1 || coins[0].SweepAt != 0 || coins[0].Amount.Units() != 12000 {
-		t.Errorf("the wallet is offered %+v; want the coin of 0.00012 CVN with no date, since nothing will be taken from it", coins)
-	}
-	nothingCreatedOrLost(t, "at the end")
-}
+// What happens to a small coin at its dates is in small_coin_sweep_test.go.
 
 // Removing a block undoes what its sweep did, exactly: a fifth it set aside
 // is back in the coin's amount, and a fifth it sent to the vault is set
@@ -705,6 +631,21 @@ func TestThePoolAndACoinWithAFifthSetAside(t *testing.T) {
 	rewrite(UTXORecord{Amount: UnitsAmount(cvn("32")), Recipient: poolAddress, Age: tip, HeldUnits: cvn("8")})
 	if poolCoinUsable(onRecord) {
 		t.Error("a coin now worth 40 CVN is taken for the 50 on the pool's record")
+	}
+
+	// A coin of the pool's too small to lose a fifth is set aside whole at
+	// its date: its amount is nought and all of it is set aside. It is
+	// worth to spend what the pool has on record, so the pool can still
+	// pay from it. An amount of nought does not make it no coin.
+	small := poolCoin{TxID: onRecord.TxID, Index: onRecord.Index, Units: 10000}
+	rewrite(UTXORecord{Amount: UnitsAmount(0), Recipient: poolAddress, Age: tip, HeldUnits: 10000})
+	if !poolCoinUsable(small) {
+		t.Error("a coin of the pool's set aside whole is worth the 0.0001 CVN on the pool's record, and the pool would not spend it")
+	}
+	// A record worth nothing is no coin to pay from.
+	rewrite(UTXORecord{Amount: UnitsAmount(0), Recipient: poolAddress, Age: tip})
+	if poolCoinUsable(poolCoin{TxID: onRecord.TxID, Index: onRecord.Index, Units: 0}) {
+		t.Error("a record worth nothing is taken for a coin the pool can pay from")
 	}
 }
 
@@ -1068,15 +1009,25 @@ func TestACoinRecordWithLessThanNothingSetAsideStopsTheBlock(t *testing.T) {
 
 // sweepByHand writes one coin record exactly as given into a database, due
 // at the next date, runs the program's own sweep over it, and returns what
-// the sweep left in its place, what it sent to the vault and whether it
-// recorded the coin. Nothing is kept: the database is afterwards as it was.
-func sweepByHand(t testing.TB, db *bbolt.DB, coin UTXORecord) (after UTXORecord, toVault int64, recorded bool) {
+// the sweep left in its place, what it sent to the vault, whether it
+// recorded the coin, and whether it took the coin off the coin set (what it
+// left is then empty). Nothing is kept: the database is afterwards as it was.
+func sweepByHand(t testing.TB, db *bbolt.DB, coin UTXORecord) (after UTXORecord, toVault int64, recorded, gone bool) {
 	t.Helper()
+	after, toVault, recorded, gone, err := trySweepByHand(db, coin)
+	if err != nil {
+		t.Fatalf("the sweep of a coin of %d units with %d set aside failed: %v", coin.Amount.Units(), coin.HeldUnits, err)
+	}
+	return after, toVault, recorded, gone
+}
+
+// trySweepByHand is sweepByHand for a record the sweep may refuse.
+func trySweepByHand(db *bbolt.DB, coin UTXORecord) (after UTXORecord, toVault int64, recorded, gone bool, err error) {
 	const key = "TX_WRITTEN_BY_HAND_0"
 	date := 1 + Params.Economics.SweepIntervalBlocks
 	coin.Age = 1
 	undo := errors.New("undo")
-	err := db.Update(func(dbTx *bbolt.Tx) error {
+	err = db.Update(func(dbTx *bbolt.Tx) error {
 		bUTXO, err := dbTx.CreateBucketIfNotExists(utxoBucket)
 		if err != nil {
 			return err
@@ -1110,7 +1061,9 @@ func sweepByHand(t testing.TB, db *bbolt.DB, coin UTXORecord) (after UTXORecord,
 		if toVault, changed, err = applySweep(dbTx, bUTXO, Block{Index: date}); err != nil {
 			return err
 		}
-		if err := json.Unmarshal(bUTXO.Get([]byte(key)), &after); err != nil {
+		if left := bUTXO.Get([]byte(key)); left == nil {
+			gone = true
+		} else if err := json.Unmarshal(left, &after); err != nil {
 			return err
 		}
 		for _, record := range mustLoadSweepRecords(dbTx, date) {
@@ -1119,6 +1072,9 @@ func sweepByHand(t testing.TB, db *bbolt.DB, coin UTXORecord) (after UTXORecord,
 				if before, _ := json.Marshal(record.Before); string(before) != string(raw) {
 					return fmt.Errorf("the sweep recorded the coin as %s; it was %s", before, raw)
 				}
+				if record.Kept == gone {
+					return fmt.Errorf("the sweep recorded the coin as kept (%v) and took it off the coin set (%v)", record.Kept, gone)
+				}
 			}
 		}
 		if changed != recorded {
@@ -1126,10 +1082,10 @@ func sweepByHand(t testing.TB, db *bbolt.DB, coin UTXORecord) (after UTXORecord,
 		}
 		return undo
 	})
-	if err != undo {
-		t.Fatalf("the sweep of a coin of %d units with %d set aside failed: %v", coin.Amount.Units(), coin.HeldUnits, err)
+	if err == undo {
+		err = nil
 	}
-	return after, toVault, recorded
+	return after, toVault, recorded, gone, err
 }
 
 // emptyDatabase opens a database with nothing in it, for sweepByHand.
@@ -1145,7 +1101,8 @@ func emptyDatabase(t testing.TB) *bbolt.DB {
 
 // The sweep's arithmetic on coins written by hand, with the answers worked
 // out by hand: awkward amounts, the amounts either side of the size below
-// which no fifth is taken, and the largest amount there can be.
+// which a coin is set aside whole, coins set aside whole one date ago, and
+// the largest amount there can be.
 func TestTheSweepOnCoinsWrittenByHand(t *testing.T) {
 	onNetwork(t, "devnet")
 	db := emptyDatabase(t)
@@ -1159,31 +1116,34 @@ func TestTheSweepOnCoinsWrittenByHand(t *testing.T) {
 		amount, held         int64
 		wantAmount, wantHeld int64
 		wantToVault          int64
-		wantTouched          bool
+		wantGone             bool
 	}{
-		{"50 CVN, never swept", 5000000000, 0, 4000000000, 1000000000, 0, true},
-		{"40 CVN with 10 set aside", 4000000000, 1000000000, 3200000000, 800000000, 1000000000, true},
-		{"an amount that does not divide by five", 4999999999, 0, 4000000000, 999999999, 0, true},
-		{"one unit more than divides", 5000000001, 0, 4000000001, 1000000000, 0, true},
-		{"four units more than divides, three set aside", 5000000004, 3, 4000000004, 1000000000, 3, true},
-		{"leaves exactly the smallest coin", 12500, 0, 10000, 2500, 0, true},
-		{"leaves exactly the smallest coin, the fifth rounded down", 12499, 0, 10000, 2499, 0, true},
-		{"would leave one unit less than the smallest coin", 12498, 0, 12498, 0, 0, false},
-		{"the same, with a fifth set aside before", 12498, 3124, 12498, 0, 3124, true},
-		{"the smallest coin", 10000, 0, 10000, 0, 0, false},
-		{"the smallest coin with one unit set aside", 10000, 1, 10000, 0, 1, true},
-		{"every coin there is, in one", whole, 0, 168000000000000000, 42000000000000000, 0, true},
-		{"one unit less than that", whole - 1, 0, 168000000000000000, 41999999999999999, 0, true},
-		{"four fifths of everything, with the last fifth set aside", 168000000000000000, 42000000000000000, 134400000000000000, 33600000000000000, 42000000000000000, true},
+		{"50 CVN, never swept", 5000000000, 0, 4000000000, 1000000000, 0, false},
+		{"40 CVN with 10 set aside", 4000000000, 1000000000, 3200000000, 800000000, 1000000000, false},
+		{"an amount that does not divide by five", 4999999999, 0, 4000000000, 999999999, 0, false},
+		{"one unit more than divides", 5000000001, 0, 4000000001, 1000000000, 0, false},
+		{"four units more than divides, three set aside", 5000000004, 3, 4000000004, 1000000000, 3, false},
+		{"leaves exactly the smallest coin", 12500, 0, 10000, 2500, 0, false},
+		{"leaves exactly the smallest coin, the fifth rounded down", 12499, 0, 10000, 2499, 0, false},
+		{"would leave one unit less than the smallest coin: set aside whole", 12498, 0, 0, 12498, 0, false},
+		{"the same, with a fifth set aside before", 12498, 3124, 0, 12498, 3124, false},
+		{"the smallest coin: set aside whole", 10000, 0, 0, 10000, 0, false},
+		{"the smallest coin with one unit set aside", 10000, 1, 0, 10000, 1, false},
+		{"a small coin set aside whole one date ago: taken", 0, 12498, 0, 0, 12498, true},
+		{"the smallest coin set aside whole one date ago: taken", 0, 10000, 0, 0, 10000, true},
+		{"no amount and one unit set aside: taken", 0, 1, 0, 0, 1, true},
+		{"every coin there is, in one", whole, 0, 168000000000000000, 42000000000000000, 0, false},
+		{"one unit less than that", whole - 1, 0, 168000000000000000, 41999999999999999, 0, false},
+		{"four fifths of everything, with the last fifth set aside", 168000000000000000, 42000000000000000, 134400000000000000, 33600000000000000, 42000000000000000, false},
 	} {
-		after, toVault, recorded := sweepByHand(t, db, UTXORecord{Amount: UnitsAmount(c.amount), Recipient: testAddress("by hand"), HeldUnits: c.held})
-		wantAge := int64(1)
-		if c.wantTouched {
-			wantAge = date
+		after, toVault, recorded, gone := sweepByHand(t, db, UTXORecord{Amount: UnitsAmount(c.amount), Recipient: testAddress("by hand"), HeldUnits: c.held})
+		wantAge, wantOwner := date, testAddress("by hand")
+		if c.wantGone {
+			wantAge, wantOwner = 0, "" // nothing is left in its place
 		}
-		if after.Amount.Units() != c.wantAmount || after.HeldUnits != c.wantHeld || toVault != c.wantToVault || recorded != c.wantTouched || after.Age != wantAge || after.Recipient != testAddress("by hand") {
-			t.Errorf("%s (%d units, %d set aside): the sweep left %d with %d set aside at age %d, sent %d to the vault, recorded %v; want %d with %d at age %d, %d to the vault, recorded %v",
-				c.what, c.amount, c.held, after.Amount.Units(), after.HeldUnits, after.Age, toVault, recorded, c.wantAmount, c.wantHeld, wantAge, c.wantToVault, c.wantTouched)
+		if after.Amount.Units() != c.wantAmount || after.HeldUnits != c.wantHeld || toVault != c.wantToVault || !recorded || gone != c.wantGone || after.Age != wantAge || after.Recipient != wantOwner {
+			t.Errorf("%s (%d units, %d set aside): the sweep left %d with %d set aside at age %d, sent %d to the vault, recorded %v, took the coin off %v; want %d with %d at age %d, %d to the vault, recorded, taken off %v",
+				c.what, c.amount, c.held, after.Amount.Units(), after.HeldUnits, after.Age, toVault, recorded, gone, c.wantAmount, c.wantHeld, wantAge, c.wantToVault, c.wantGone)
 		}
 		if after.SpendUnits() != c.amount || after.SpendUnits()+toVault != c.amount+c.held {
 			t.Errorf("%s: units appeared or went missing", c.what)
@@ -1191,14 +1151,16 @@ func TestTheSweepOnCoinsWrittenByHand(t *testing.T) {
 	}
 }
 
-// FuzzAFifthIsSetAsideOrNothing runs the program's own sweep over one coin
-// of any amount, with anything set aside on it, and checks: the coin's
-// amount and its new fifth are together exactly the amount it had; the new
-// fifth is a fifth rounded down, or nothing when what remained would be
-// less than the smallest coin; the vault receives exactly what had been set
-// aside before, and nothing of the new fifth; a coin nothing happens to is
-// left as it was; and no unit appears or goes missing.
-func FuzzAFifthIsSetAsideOrNothing(f *testing.F) {
+// FuzzAFifthIsSetAsideOrTheWholeCoin runs the program's own sweep over one
+// coin of any amount, with anything set aside on it, and checks: the coin's
+// amount and what is newly set aside are together exactly the amount it had;
+// what is newly set aside is a fifth rounded down, or all of the amount when
+// what remained would be less than the smallest coin; the vault receives
+// exactly what had been set aside before, and nothing of what is set aside
+// now; a coin with no amount left, all of it set aside one date ago, is taken
+// off the coin set and every other coin stays; and no unit appears or goes
+// missing.
+func FuzzAFifthIsSetAsideOrTheWholeCoin(f *testing.F) {
 	saved := Params
 	if err := SelectNetwork("devnet"); err != nil {
 		f.Fatal(err)
@@ -1216,49 +1178,66 @@ func FuzzAFifthIsSetAsideOrNothing(f *testing.F) {
 	f.Add(int64(12499), int64(0))
 	f.Add(int64(12500), int64(1))
 	f.Add(int64(10000), int64(0))
+	f.Add(int64(0), int64(10000))
+	f.Add(int64(0), int64(12498))
+	f.Add(int64(0), int64(1))
 	f.Add(int64(4999999999), int64(7))
 	f.Add(MaxAmountUnits, int64(0))
 	f.Fuzz(func(t *testing.T, amount, setAside int64) {
-		// Any amount a coin can hold, and anything set aside up to a
-		// quarter of it (a fifth of what it held before is a quarter of
-		// what it kept).
+		// Any amount a coin can hold, nought included. A coin with an
+		// amount has anything set aside up to a quarter of it (a fifth of
+		// what it held before is a quarter of what it kept). A coin with no
+		// amount is one set aside whole, so it has at least one unit set
+		// aside: no coin is worth nothing.
 		if amount < 0 {
 			amount = -(amount + 1)
 		}
-		if amount %= MaxAmountUnits + 1; amount == 0 {
-			amount = 1
-		}
+		amount %= MaxAmountUnits + 1
 		if setAside < 0 {
 			setAside = -(setAside + 1)
 		}
-		setAside %= amount/4 + 1
+		if amount == 0 {
+			setAside = 1 + setAside%MaxAmountUnits
+		} else {
+			setAside %= amount/4 + 1
+		}
 
 		before := UTXORecord{Amount: UnitsAmount(amount), Recipient: "CVN_fuzz", HeldUnits: setAside}
-		after, toVault, recorded := sweepByHand(t, db, before)
+		after, toVault, recorded, gone := sweepByHand(t, db, before)
 
-		wantNew := int64(0)
-		if amount-amount/5 >= minimum {
-			wantNew = amount / 5
-		}
-		if after.HeldUnits != wantNew || after.Amount.Units() != amount-wantNew {
-			t.Fatalf("a coin of %d: the sweep left %d with %d set aside; want %d with %d (a fifth rounded down, or nothing if less than %d would be left)", amount, after.Amount.Units(), after.HeldUnits, amount-wantNew, wantNew, minimum)
+		wantNew := amount / 5
+		if amount-wantNew < minimum {
+			wantNew = amount // too small to lose a fifth: all of it
 		}
 		if toVault != setAside {
 			t.Fatalf("a coin of %d with %d set aside: the vault received %d; want exactly what had been set aside", amount, setAside, toVault)
 		}
+		if !recorded {
+			t.Fatalf("a coin of %d with %d set aside was due and the sweep did not record it", amount, setAside)
+		}
+		if gone != (amount == 0) {
+			t.Fatalf("a coin of %d with %d set aside: taken off the coin set: %v; want that only of a coin with no amount left", amount, setAside, gone)
+		}
+		if gone {
+			if after != (UTXORecord{}) {
+				t.Fatalf("a coin taken off the coin set left %+v behind", after)
+			}
+			return
+		}
+		if after.HeldUnits != wantNew || after.Amount.Units() != amount-wantNew {
+			t.Fatalf("a coin of %d: the sweep left %d with %d set aside; want %d with %d (a fifth rounded down, or all of it if less than %d would be left)", amount, after.Amount.Units(), after.HeldUnits, amount-wantNew, wantNew, minimum)
+		}
 		if after.SpendUnits()+toVault != before.SpendUnits() || after.SpendUnits() != amount {
 			t.Fatalf("a coin of %d with %d set aside: after the sweep it is worth %d and the vault received %d; units appeared or went missing", amount, setAside, after.SpendUnits(), toVault)
 		}
-		touched := setAside > 0 || wantNew > 0
-		wantAge := int64(1)
-		if touched {
-			wantAge = date
+		if after.Age != date || after.Recipient != before.Recipient {
+			t.Fatalf("a coin of %d with %d set aside: age %d, owner %q; want age %d, owner unchanged", amount, setAside, after.Age, after.Recipient, date)
 		}
-		if recorded != touched || after.Age != wantAge || after.Recipient != before.Recipient {
-			t.Fatalf("a coin of %d with %d set aside: recorded %v, age %d, owner %q; want recorded %v, age %d, owner unchanged", amount, setAside, recorded, after.Age, after.Recipient, touched, wantAge)
-		}
-		if after.HeldUnits < 0 || after.Amount.Units() <= 0 || after.SpendUnits() > MaxAmountUnits {
+		if after.HeldUnits < 0 || after.Amount.Units() < 0 || after.SpendUnits() <= 0 || after.SpendUnits() > MaxAmountUnits {
 			t.Fatalf("a coin of %d became %d with %d set aside, which is not a coin", amount, after.Amount.Units(), after.HeldUnits)
+		}
+		if after.Amount.Units() != 0 && after.Amount.Units() < minimum {
+			t.Fatalf("a coin of %d was left an amount of %d, which is less than the smallest coin and not nought", amount, after.Amount.Units())
 		}
 	})
 }

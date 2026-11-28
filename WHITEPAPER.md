@@ -59,14 +59,14 @@ Covenant Standard returns part of them, and gives an owner who is only late ever
 - A coin that has not been spent for 4,905,600 blocks (seven years) has **one fifth** of its value set aside. The fifth stays on the coin and is still its owner's, for seven more years. The coin starts a new seven-year count.
 - **Spending the coin in those seven years gives its owner everything**: the coin's amount and the fifth set aside. Sending it to your own address is enough.
 - If the coin is still unspent at its next date, seven years on, the fifth that was set aside goes to the vault, and a new fifth of what the coin still holds is set aside in its turn.
-- A coin so small that what remained would be below the minimum coin size has no fifth taken from it. The rule sets aside a fifth of a coin or nothing; it never takes a coin whole.
+- A coin so small that what remained would be below the minimum coin size (a coin under about 0.000125 CVN) cannot lose a fifth and still be a coin. **All of it is set aside**, in the same way and for the same seven years, and it is still its owner's to spend. If it is still unspent at its next date, all of it goes to the vault and the coin is gone from the ledger. No coin is ever taken without those seven years of warning, and no lost coin stays in the ledger for ever.
 - This repeats every seven years for as long as the coin stays unspent.
 
 An owner who still holds their key loses nothing. Spending a coin, including sending it to your own address, creates a new coin with a new count and nothing set aside. One transfer every seven years is enough, and an owner who misses a date has seven more years to put it right. The wallet shows when a coin's date is approaching and how much, if anything, has been set aside, and its "Renew my coins" action makes that transfer in one step, with no fee, for every coin within a year of its date and every coin with a fifth set aside.
 
 A transfer states what each coin it spends is worth, the amount and anything set aside together, and the rules require that figure to be exact. A wallet therefore always signs for what it will really receive, and nobody can be made to give up a fifth they did not sign away.
 
-A coin that is truly lost holds 80% after 7 years, 64% after 14, about a third after 35 and about a tenth after 70. Each fifth reaches the vault seven years after it was set aside, so the first arrives after 14 years.
+A coin that is truly lost holds 80% after 7 years, 64% after 14, about a third after 35 and about a tenth after 70. Each fifth reaches the vault seven years after it was set aside, so the first arrives after 14 years. When what is left is at last too small to lose a fifth, it is set aside whole, and seven years later the last of it reaches the vault and the record of the coin is removed. That takes centuries for a coin of any size: about 300 years for one coin of 1 CVN. A coin that was small to begin with is removed after 14 years.
 
 An example. A coin of 50 CVN that is never touched holds 40, with 10 set aside, after 7 years. After 14 it holds 32 with 8 set aside, and the first 10 goes to the vault. After 21 it holds 25.6 with 6.4 set aside, and the 8 goes to the vault. The same coin renewed in year 10 becomes one new coin of 50, and the vault never receives anything from it.
 

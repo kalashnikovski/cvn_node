@@ -63,11 +63,12 @@ type UTXORecord struct {
 	// Age is the height of the block that created the coin, or that last
 	// swept it. Only kept on networks that sweep long-unmoved coins.
 	Age int64 `json:"age,omitempty"`
-	// HeldUnits is the fifth a sweep took off Amount and set aside on the
-	// coin for its owner (see sweep.go). It is still the owner's: spending
-	// the coin spends it too. At the coin's next sweep, one interval later,
-	// it goes to the vault. Nought for a coin no sweep has touched, and
-	// then it is not written at all.
+	// HeldUnits is what a sweep took off Amount and set aside on the coin
+	// for its owner (see sweep.go): a fifth, or all of a coin too small to
+	// lose a fifth, and Amount is then nought. It is still the owner's:
+	// spending the coin spends it too. At the coin's next sweep, one
+	// interval later, it goes to the vault. Nought for a coin no sweep has
+	// touched, and then it is not written at all.
 	HeldUnits int64 `json:"held,omitempty"`
 }
 

@@ -1084,8 +1084,9 @@ type SpendableCoin struct {
 	HeldUnits int64 `json:"held_units,omitempty"`
 	// SweepAt is the block at whose end the sweep will next change this
 	// coin if it has not been spent by then: what is set aside goes to the
-	// vault, and a fifth of the rest is set aside. It is 0 when nothing
-	// will happen to the coin (see nextSweepHeight).
+	// vault, and a fifth of the rest is set aside, or all of it if it is
+	// too small to lose a fifth. It is 0 only on a network that does not
+	// sweep (see nextSweepHeight).
 	SweepAt int64 `json:"sweep_at,omitempty"`
 }
 
@@ -1106,7 +1107,10 @@ func ListSpendableCoins(address string) []SpendableCoin {
 		cursor := bUTXO.Cursor()
 		for k, v := cursor.First(); k != nil; k, v = cursor.Next() {
 			var record UTXORecord
-			if json.Unmarshal(v, &record) != nil || strings.TrimSpace(record.Recipient) != address || !record.Amount.Spendable() || record.HeldUnits < 0 {
+			// What counts is what spending the coin gives. A coin a sweep
+			// has set aside whole has an amount of nought and is still its
+			// owner's to spend.
+			if json.Unmarshal(v, &record) != nil || strings.TrimSpace(record.Recipient) != address || !coinRecordSound(record) || !UnitsAmount(record.SpendUnits()).Spendable() {
 				continue
 			}
 			key := string(k)

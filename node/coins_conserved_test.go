@@ -45,16 +45,18 @@ func everyStoredCoin(t *testing.T) map[string]storedCoin {
 
 // coinCount adds up every coin in the database, not just the coins of
 // addresses a test knows about: each coin's amount and the fifth set aside
-// on it, which is still its owner's. It checks that no coin holds nothing
-// or less, and that nothing set aside is below nought.
+// on it, which is still its owner's. It checks that no coin is worth
+// nothing or less, and that nothing set aside is below nought.
 func coinCount(t *testing.T) int64 {
 	t.Helper()
 	var total int64
 	for key, coin := range everyStoredCoin(t) {
 		// The genesis block's output pays nothing and is never spent; it
 		// is the one record allowed to hold zero.
-		if coin.Amount < 0 || (coin.Amount == 0 && key != "TX_GENESIS_0") {
-			t.Fatalf("coin %s holds %d units", key, coin.Amount)
+		// A coin a sweep has set aside whole has no amount left and is
+		// worth what is set aside on it.
+		if coin.Amount < 0 || (coin.worth() == 0 && key != "TX_GENESIS_0") {
+			t.Fatalf("coin %s holds %d units with %d set aside", key, coin.Amount, coin.Held)
 		}
 		if coin.Held < 0 {
 			t.Fatalf("coin %s has %d units set aside", key, coin.Held)
@@ -107,8 +109,10 @@ func issuedUpTo(height int64) int64 {
 //     aside one date earlier, and nothing else;
 //   - the coins the sweep touched must be exactly the coins that were due,
 //     worked out here from the coins themselves and not from the sweep's own
-//     record, each with a fifth rounded down set aside or none; and every
-//     other coin must be exactly as it was;
+//     record, each with a fifth rounded down set aside, or all of it if it
+//     is too small to lose a fifth; a coin set aside whole one date ago must
+//     be gone from the coin set; and every other coin must be exactly as it
+//     was;
 //   - every transfer that spent a coin with a fifth set aside must have
 //     been given the amount and the fifth together;
 //   - what the node tells wallets and the explorer (each address's balance,
@@ -176,9 +180,12 @@ func TestCoinsAreNeverCreatedOrLost(t *testing.T) {
 	transfersMade, underClaimed, vaultPaidOut, rollbacks := 0, 0, false, 0
 	// What the run has seen of fifths set aside.
 	setAside, takenBack, goneToVault := 0, 0, 0
-	takenBackWithAFee, takenBackByTheKeeper, tooSmallForAFifth := 0, 0, 0
+	takenBackWithAFee, takenBackByTheKeeper := 0, 0
 	setAsideAt, goneToVaultAt, takenBackAt := map[int64]bool{}, map[int64]bool{}, map[int64]bool{}
 	rollbacksOverSettingAside, rollbacksOverExpiry, rollbacksOverTakingBack := 0, 0, 0
+	// What the run has seen of coins too small to lose a fifth.
+	crumbsPaid, setAsideWhole, takenWhole, rollbacksOverTakingWhole := 0, 0, 0, 0
+	takenWholeAt := map[int64]bool{}
 	for step := 1; step <= 80; step++ {
 		// Up to two transfers between the wallets, each from a different
 		// sender so that no coin is spent twice in one block.
@@ -210,6 +217,25 @@ func TestCoinsAreNeverCreatedOrLost(t *testing.T) {
 					t.Fatalf("step %d: the keeper's renewal could not be built: %v", step, err)
 				}
 				transfers = append(transfers, renewal)
+			}
+		}
+
+		// Now and then the keeper pays a crumb to an address nobody holds
+		// the key of: a coin too small to lose a fifth (0.00011 CVN), or
+		// one that can lose one fifth and not a second (0.00015 CVN).
+		// Nobody comes for them, so each is set aside whole at one date
+		// and taken off the coin set at the next. This draws nothing from
+		// `random`, so the rest of the run is what it was without it.
+		if step%10 == 4 && step >= 14 && step <= 54 {
+			units := int64(11000)
+			if step%20 == 14 {
+				units = 15000
+			}
+			if coins := ListSpendableCoins(keeper.address); len(coins) > 0 {
+				if crumb, err := BuildSignedTransfer(keeper.private, keeper.public, testAddress("nobody's crumbs"), units, 0, coins); err == nil {
+					transfers = append(transfers, crumb)
+					crumbsPaid++
+				}
 			}
 		}
 
@@ -300,26 +326,46 @@ func TestCoinsAreNeverCreatedOrLost(t *testing.T) {
 			swept = mustLoadSweepRecords(dbTx, tip.Index)
 			return nil
 		})
+		spentHere := map[string]bool{}
+		for _, transfer := range tip.Transactions[1:] {
+			for _, input := range transfer.Inputs {
+				spentHere[utxoKey(input.SourceTxID, input.Index)] = true
+			}
+		}
 		var expired int64
 		for _, record := range swept {
 			was, known := before[record.Key]
+			if !known {
+				t.Fatalf("block %d: its sweep names coin %s, which was not there before it", tip.Index, record.Key)
+			}
 			now, still := after[record.Key]
-			if !known || !still {
-				t.Fatalf("block %d: its sweep names coin %s, which was not there before it or is not there after it", tip.Index, record.Key)
+			if still != record.Kept {
+				t.Fatalf("block %d: its sweep records coin %s as kept: %v, and the coin is there after it: %v", tip.Index, record.Key, record.Kept, still)
 			}
-			if now.Amount+now.Held != was.Amount {
-				t.Fatalf("block %d: a coin of %s was swept and now holds %s with %s set aside; the two must make what it held, the fifth being set aside for its owner and not taken",
-					tip.Index, FormatUnits(was.Amount), FormatUnits(now.Amount), FormatUnits(now.Held))
-			}
-			if now.Age != tip.Index || now.Recipient != was.Recipient {
-				t.Fatalf("block %d: a swept coin has age %d and owner %s; want age %d and its owner unchanged", tip.Index, now.Age, now.Recipient, tip.Index)
+			if !still {
+				// Taken off the coin set: only a coin with no amount left,
+				// all of it set aside one date earlier.
+				if was.Amount != 0 || was.Held <= 0 {
+					t.Fatalf("block %d: the sweep took coin %s off the coin set, and it held %s with %s set aside; only a coin set aside whole one date ago is taken",
+						tip.Index, record.Key, FormatUnits(was.Amount), FormatUnits(was.Held))
+				}
+				takenWhole++
+				takenWholeAt[tip.Index] = true
+			} else {
+				if now.Amount+now.Held != was.Amount {
+					t.Fatalf("block %d: a coin of %s was swept and now holds %s with %s set aside; the two must make what it held, the part being set aside for its owner and not taken",
+						tip.Index, FormatUnits(was.Amount), FormatUnits(now.Amount), FormatUnits(now.Held))
+				}
+				if now.Age != tip.Index || now.Recipient != was.Recipient {
+					t.Fatalf("block %d: a swept coin has age %d and owner %s; want age %d and its owner unchanged", tip.Index, now.Age, now.Recipient, tip.Index)
+				}
 			}
 			expired += was.Held
 			if was.Held > 0 {
 				goneToVault++
 				goneToVaultAt[tip.Index] = true
 			}
-			if now.Held > 0 {
+			if still && now.Held > 0 {
 				setAside++
 				setAsideAt[tip.Index] = true
 			}
@@ -327,40 +373,47 @@ func TestCoinsAreNeverCreatedOrLost(t *testing.T) {
 		// Which coins the sweep must have touched is worked out here from
 		// the coins themselves, not from the sweep's own record. A coin that
 		// was there before the block, was not spent in it, and was made or
-		// last swept one interval ago is due. Of those the sweep changes
-		// the ones with something set aside and the ones large enough for
-		// a fifth to be taken, and sets aside a fifth rounded down or
-		// nothing. Every other coin is exactly as it was.
+		// last swept one interval ago is due, every one. A due coin with an
+		// amount has a fifth of it rounded down set aside, or all of it if
+		// less than the smallest coin would be left. A due coin with no
+		// amount left is taken off the coin set. Every other coin is exactly
+		// as it was.
 		recordedBySweep := map[string]bool{}
 		for _, record := range swept {
 			recordedBySweep[record.Key] = true
 		}
 		interval, smallest := Params.Economics.SweepIntervalBlocks, minimumOutputUnits()
 		for key, was := range before {
+			if spentHere[key] {
+				continue
+			}
 			now, still := after[key]
-			if !still {
-				continue // spent in this block
+			newPart := was.Amount / 5
+			if was.Amount-newPart < smallest {
+				newPart = was.Amount
 			}
-			newFifth := int64(0)
-			if was.Amount-was.Amount/5 >= smallest {
-				newFifth = was.Amount / 5
-			}
-			due := tip.Index-interval >= 1 && was.Age == tip.Index-interval && (was.Held > 0 || newFifth > 0)
+			due := tip.Index-interval >= 1 && was.Age == tip.Index-interval
 			if due != recordedBySweep[key] {
 				t.Fatalf("block %d: coin %s (%s with %s set aside, age %d) due: %v, swept: %v", tip.Index, key, FormatUnits(was.Amount), FormatUnits(was.Held), was.Age, due, recordedBySweep[key])
 			}
 			if !due {
-				if now != was {
-					t.Fatalf("block %d: coin %s was not due and was not spent, and it changed from %+v to %+v", tip.Index, key, was, now)
+				if !still || now != was {
+					t.Fatalf("block %d: coin %s was not due and was not spent, and it changed from %+v to %+v (still there: %v)", tip.Index, key, was, now, still)
 				}
 				continue
 			}
-			if now.Held != newFifth || now.Amount != was.Amount-newFifth {
-				t.Fatalf("block %d: a coin of %d units was left %d with %d set aside; want %d with %d (a fifth rounded down, or none if less than the smallest coin would be left)",
-					tip.Index, was.Amount, now.Amount, now.Held, was.Amount-newFifth, newFifth)
+			if was.Amount == 0 {
+				if still {
+					t.Fatalf("block %d: coin %s had no amount left, all of it set aside one date ago, and it is still in the coin set", tip.Index, key)
+				}
+				continue
 			}
-			if newFifth == 0 {
-				tooSmallForAFifth++
+			if !still || now.Held != newPart || now.Amount != was.Amount-newPart {
+				t.Fatalf("block %d: a coin of %d units was left %d with %d set aside (still there: %v); want %d with %d (a fifth rounded down, or all of it if less than the smallest coin would be left)",
+					tip.Index, was.Amount, now.Amount, now.Held, still, was.Amount-newPart, newPart)
+			}
+			if newPart == was.Amount {
+				setAsideWhole++
 			}
 		}
 		// The vault after the block: what it held, less its payout, plus
@@ -397,6 +450,9 @@ func TestCoinsAreNeverCreatedOrLost(t *testing.T) {
 				if takenBackAt[h] {
 					rollbacksOverTakingBack++
 				}
+				if takenWholeAt[h] {
+					rollbacksOverTakingWhole++
+				}
 			}
 			StateMutex.Lock()
 			removed := rollbackChainToHeightLocked(tip.Index - depth)
@@ -432,7 +488,11 @@ func TestCoinsAreNeverCreatedOrLost(t *testing.T) {
 		t.Fatalf("the run did not cover enough of the fifths set aside: %d set aside, %d taken back by spending the coin (%d of them in a transfer that paid a fee, %d by the keeper's renewals), %d gone to the vault at the next date, %d rollbacks over a block that set one aside, %d over a block that sent one to the vault, %d over a block that took one back",
 			setAside, takenBack, takenBackWithAFee, takenBackByTheKeeper, goneToVault, rollbacksOverSettingAside, rollbacksOverExpiry, rollbacksOverTakingBack)
 	}
-	t.Logf("height %d, %d transfers, %d under-claimed blocks, %d rollbacks, vault %s; fifths: %d set aside, %d taken back (%d with a fee, %d by the keeper), %d gone to the vault, %d sweeps of a coin too small for a new fifth; rollbacks over setting aside %d, over expiry %d, over taking back %d",
-		tip.Index, transfersMade, underClaimed, rollbacks, FormatUnits(VaultBalanceUnits()), setAside, takenBack, takenBackWithAFee, takenBackByTheKeeper, goneToVault, tooSmallForAFifth,
-		rollbacksOverSettingAside, rollbacksOverExpiry, rollbacksOverTakingBack)
+	if crumbsPaid < 3 || setAsideWhole < 3 || takenWhole < 3 || rollbacksOverTakingWhole < 1 {
+		t.Fatalf("the run did not cover enough of the coins too small to lose a fifth: %d paid, %d times one was set aside whole, %d taken off the coin set at the next date, %d rollbacks over a block that took one",
+			crumbsPaid, setAsideWhole, takenWhole, rollbacksOverTakingWhole)
+	}
+	t.Logf("height %d, %d transfers, %d under-claimed blocks, %d rollbacks, vault %s; fifths: %d set aside, %d taken back (%d with a fee, %d by the keeper), %d gone to the vault; small coins: %d paid, %d set aside whole, %d taken off the coin set; rollbacks over setting aside %d, over expiry %d, over taking back %d, over taking a small coin %d",
+		tip.Index, transfersMade, underClaimed, rollbacks, FormatUnits(VaultBalanceUnits()), setAside, takenBack, takenBackWithAFee, takenBackByTheKeeper, goneToVault, crumbsPaid, setAsideWhole, takenWhole,
+		rollbacksOverSettingAside, rollbacksOverExpiry, rollbacksOverTakingBack, rollbacksOverTakingWhole)
 }

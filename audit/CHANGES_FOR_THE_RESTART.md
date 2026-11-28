@@ -36,9 +36,9 @@ Before: a coin not spent for seven years lost a fifth of its amount to the vault
 Now: every coin record can carry one more figure, what is set aside on it (`held` in the stored record, `HeldUnits` in the code, left out when nought). At the end of the block where a coin reaches its seven-year date:
 
 - whatever was set aside on it at its last date, and has not been taken back, goes to the vault;
-- a fifth of its amount, rounded down, is taken off the amount and set aside on the coin, unless that would leave less than the smallest coin allowed, in which case no new fifth is taken;
+- a fifth of its amount, rounded down, is taken off the amount and set aside on the coin, unless that would leave less than the smallest coin allowed (what happens then was changed on 28 November 2026: see the section on the smallest coin below);
 - its age becomes that block, so it is looked at again one interval later;
-- a coin too small for a new fifth and with nothing set aside is left exactly as it is.
+- as first built, a coin too small for a new fifth had none taken, and with nothing set aside was left exactly as it was. That is no longer so.
 
 A coin is worth its amount and what is set aside on it together (`SpendUnits`). A transfer that spends it must state exactly that sum as the input's amount, and is given exactly that sum. The coins it makes have nothing set aside. So spending a coin, to anyone or to its own address, takes the fifth back, and a transfer signed for a coin before its second date is no longer valid after it.
 
@@ -111,6 +111,31 @@ It confirmed its four earlier findings closed, found nothing wrong with the reas
 3. **The check of a chain file reads the height as a node does.** A height not written in a node's own form passed both checks and the restore, and the node then refused to start on the restored file. The check now refuses it (`checkChainFile`).
 
 Still left, of the list given two sections above: a coin that cannot be read at all is taken for no coin when a transfer is checked, and a refused rollback is tried again at every pass. Twice now an item on that list has turned out to be worse than the authors believed, so the list is no assurance. What can be said is narrower: a node now refuses to start on a file whose height, newest block, first block, coin totals or total work it cannot trust, and refuses the blocks, rollbacks and switches of chain that need a record it cannot read.
+
+## After the restart: the smallest coin is set aside whole, and then taken (28 November 2026)
+
+This is a fourth change of rule, made after the network was started afresh under the three above. It changes one thing in rule 3: what a sweep does with a coin too small to lose a fifth.
+
+Before: a coin whose amount, less a fifth, would be under the smallest coin allowed (10,000 units, 0.0001 CVN) had no fifth taken. With nothing set aside on it, it was not touched and never looked at again. A coin whose key is lost therefore came to rest at between 10,000 and 12,499 units and stayed in every node's coin set for ever, and a coin made that small stayed from the start.
+
+Now, at the end of the block where a coin reaches its date:
+
+- whatever was set aside on it at its last date goes to the vault, as before;
+- if its amount, less a fifth rounded down, is at least the smallest coin allowed, the fifth is set aside, as before;
+- otherwise **all of its amount is set aside**: the record becomes an amount of nought with the whole amount set aside, and its age becomes that block. It is still its owner's. Spending it gives all of it, by the spending rule as it already was (an input states the amount and what is set aside together);
+- a coin whose amount is nought had all of it set aside one date ago. What is set aside goes to the vault, nothing is left, and **the record is deleted from the coin set**. The sweep's record of that block holds the coin as it was, marked as not kept (`Kept: false`), which puts it back if the block is removed and keeps a later sweep from looking for it.
+
+Every coin is therefore due at its date; none is passed over. A coin worth nothing (no amount, nothing set aside) cannot arise, and a record of one that is due stops the block as damage. The record of the first block's output, which pays nothing, is never due and is not touched.
+
+What does not change: the spending rule, the vault's sum, what is hashed or signed, and any message between nodes. The amounts of all coins, plus everything set aside on coins, plus the vault, still equal exactly what has been issued, at every block.
+
+Old and new programs: the two agree on every block until a coin too small to lose a fifth reaches its date. On a network whose interval is seven years that cannot happen in the network's first seven years. From that block on they hold different coins. The authors rely on this to bring the change to the development network without starting it afresh, and it must be in every program before any public network starts.
+
+Where: `sweepAmounts`, `applySweep` and `nextSweepHeight` in `node/sweep.go`. Not rules, and changed with it: `ListSpendableCoins` in `node/tx_rules.go` and `poolCoinUsable` in `node/pool_pay.go` asked for an amount of at least one unit and would not have shown such a coin to its owner; they now ask what spending the coin gives.
+
+Tests: `node/small_coin_sweep_test.go` (a coin set aside whole and then taken; a coin that loses one fifth first; an owner who comes back between the dates and in the block of the second; the block that took a coin removed and put back, and a rival of it; a copy of the chain passing both checks; a record worth nothing). `TestTheSweepOnCoinsWrittenByHand` and `FuzzAFifthIsSetAsideOrTheWholeCoin` in `node/held_fifth_test.go`. `TestCoinsAreNeverCreatedOrLost` now pays small coins to an address with no key and works out, from the coins themselves, which must be set aside whole and which must be gone. `TestThePoolAndACoinWithAFifthSetAside` holds that a pool still pays from a coin of its own that was set aside whole. Ten faults were then put into the changed code one at a time (a coin with nothing left kept as a record, a taken coin marked as kept, a small coin taken at its first date, the old rule, a taken coin not put back when its block is removed, a wrong date told to the wallet, a coin hidden from the wallet or from the pool, what is taken not reaching the vault, a coin set aside whole keeping its old date). Each made at least one of these tests fail; two did so only after a check was added for them.
+
+Known and left: the window wallet's explanation still says "a fifth" without the case of the smallest coin, and the text wallet's line about the oldest coin says "a fifth of it is set aside" for a coin of any size. A transfer of one small coin alone, with a fee, cannot be built, because nothing would be left for a coin; a renewal with no fee can, and so can a transfer that spends it with other coins. That was already so.
 
 ## What the authors tested
 

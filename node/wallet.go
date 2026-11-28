@@ -268,7 +268,8 @@ func describeCoinDates(coins []SpendableCoin, height int64, heightKnown bool) []
 func textWalletRenew(ask func(string) string, reader *bufio.Reader) {
 	fmt.Println()
 	fmt.Println(" A coin that has not been spent for seven years has a fifth of its value")
-	fmt.Println(" set aside. It stays yours for seven more years and then goes to the vault.")
+	fmt.Println(" set aside, or all of it if it is too small to lose a fifth. What is set")
+	fmt.Println(" aside stays yours for seven more years and then goes to the vault.")
 	fmt.Println(" Spending the coin, even to your own address, makes it a new coin with a")
 	fmt.Println(" new seven-year count, and takes back anything that was set aside on it.")
 	fmt.Println(" Renewing sends back to your own address the coins that are within a year")
