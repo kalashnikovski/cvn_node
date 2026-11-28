@@ -482,4 +482,85 @@ func TestTheWalletSaysASmallCoinWillBeSetAsideWhole(t *testing.T) {
 	if !strings.Contains(lines, "block #6") || !strings.Contains(lines, "all of it is set aside") {
 		t.Errorf("of a small coin due first and a large one after it the wallet says:\n%s", lines)
 	}
+	// A small coin noted first does not colour the line of a large coin
+	// whose date comes before it.
+	later := []SpendableCoin{small[0], {TxID: "TX_large", Index: 0, Amount: UnitsAmount(cvn("50")), SweepAt: 6}}
+	lines = strings.Join(describeCoinDates(later, 2, true), "\n")
+	if !strings.Contains(lines, "block #6") || !strings.Contains(lines, "a fifth of it is set aside") || strings.Contains(lines, "all of") {
+		t.Errorf("of a large coin due first and a small one after it the wallet says:\n%s", lines)
+	}
+	// Coins made by one transfer share a date. Whichever the wallet is
+	// given first, the other must not go unsaid. (An outside reviewer
+	// found the small one hidden behind the large one.)
+	for _, shared := range [][]SpendableCoin{{large[0], small[0]}, {small[0], large[0]}} {
+		lines = strings.Join(describeCoinDates(shared, 2, true), "\n")
+		if !strings.Contains(lines, "Oldest coins: at the end of block #7") ||
+			!strings.Contains(lines, "a fifth of each is set aside") ||
+			!strings.Contains(lines, "all of any coin too small to lose a fifth") {
+			t.Errorf("of a large coin and a small one with the same date the wallet says:\n%s\nwant both said", lines)
+		}
+	}
+	// Two large coins of one date are still spoken of as before.
+	two := []SpendableCoin{large[0], {TxID: "TX_large", Index: 1, Amount: UnitsAmount(cvn("1")), SweepAt: 7}}
+	lines = strings.Join(describeCoinDates(two, 2, true), "\n")
+	if !strings.Contains(lines, "a fifth of it is set aside") || strings.Contains(lines, "all of") {
+		t.Errorf("of two large coins with the same date the wallet says:\n%s", lines)
+	}
+}
+
+// The same on a chain: one transfer pays an owner a coin of 0.01 CVN and a
+// coin of 0.0001 CVN, so both reach their date at one block, and the list
+// the wallet is given puts the larger first.
+func TestTheWalletSaysBothWhenASmallAndALargeCoinShareADate(t *testing.T) {
+	timestamp := startSweepChain(t)
+	payerPriv, payerPub, payer, err := GenerateKeyPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, owner, err := GenerateKeyPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	mineNext(t, timestamp, payer) // block 1: 50 CVN
+	source := ListSpendableCoins(payer)
+	if len(source) != 1 {
+		t.Fatalf("the payer has %d coins, want 1", len(source))
+	}
+	const largeUnits, smallUnits = int64(1000000), int64(10000)
+	pay, err := signTransfer(payerPriv, payerPub, payer, []UTXOInput{walletInput(source[0])}, []UTXOOutput{
+		{Recipient: owner, Amount: UnitsAmount(largeUnits)},
+		{Recipient: owner, Amount: UnitsAmount(smallUnits)},
+		{Recipient: payer, Amount: UnitsAmount(source[0].Amount.Units() - largeUnits - smallUnits)},
+	}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mineNext(t, timestamp, testAddress("other"), pay) // block 2: both coins are due at block 7
+
+	coins := ListSpendableCoins(owner)
+	if len(coins) != 2 || coins[0].SweepAt != 7 || coins[1].SweepAt != 7 {
+		t.Fatalf("the owner's coins are %+v, want two that are due at block 7", coins)
+	}
+	lines := strings.Join(describeCoinDates(coins, 2, true), "\n")
+	if !strings.Contains(lines, "block #7") || !strings.Contains(lines, "a fifth of each is set aside") ||
+		!strings.Contains(lines, "all of any coin too small to lose a fifth") {
+		t.Errorf("the wallet says:\n%s\nwant that at block 7 a fifth is set aside and all of the small coin", lines)
+	}
+
+	// And what the wallet said is what happens at block 7. (The wallet's
+	// list gives each coin's amount as what spending it gives, with what
+	// is set aside counted in.)
+	mineTo(t, timestamp, 7, testAddress("other"))
+	var sawFifth, sawWhole bool
+	for _, coin := range ListSpendableCoins(owner) {
+		switch {
+		case coin.Amount.Units() == largeUnits && coin.HeldUnits == largeUnits/5:
+			sawFifth = true
+		case coin.Amount.Units() == smallUnits && coin.HeldUnits == smallUnits:
+			sawWhole = true
+		}
+	}
+	if !sawFifth || !sawWhole {
+		t.Errorf("after block 7 the owner's coins are %+v, want one with a fifth set aside and one set aside whole", ListSpendableCoins(owner))
+	}
 }

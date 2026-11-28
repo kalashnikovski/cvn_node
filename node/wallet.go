@@ -217,23 +217,37 @@ func textWalletSend(ask func(string) string, reader *bufio.Reader) {
 // describeCoinDates says, for the owner of these coins, what the seven-year
 // sweep has done to them and what it will do next: how much has been set
 // aside and until when it can be taken back, and when the oldest coin that
-// has nothing set aside reaches its date. It says nothing when no coin has
-// a date.
+// has nothing set aside reaches its date. Coins made by one transfer share
+// a date, so the oldest can be several, some losing a fifth and some too
+// small for that: the line then says both. It says nothing when no coin
+// has a date.
 func describeCoinDates(coins []SpendableCoin, height int64, heightKnown bool) []string {
 	var setAside, takeBackBy, nextFirstDate int64
-	nextIsSetAsideWhole := false // the coin of that date is too small to lose a fifth
+	// Of the coins of that date: one loses a fifth; one is too small to
+	// lose a fifth, so all of it is set aside. Both can be true.
+	nextTakesAFifth, nextIsSetAsideWhole := false, false
 	for _, coin := range coins {
 		if coin.HeldUnits > 0 {
 			setAside += coin.HeldUnits
 			if coin.SweepAt > 0 && (takeBackBy == 0 || coin.SweepAt < takeBackBy) {
 				takeBackBy = coin.SweepAt
 			}
-		} else if coin.SweepAt > 0 && (nextFirstDate == 0 || coin.SweepAt < nextFirstDate) {
-			nextFirstDate = coin.SweepAt
-			nextIsSetAsideWhole = false
+		} else if coin.SweepAt > 0 && (nextFirstDate == 0 || coin.SweepAt <= nextFirstDate) {
+			if coin.SweepAt != nextFirstDate {
+				// An earlier date than any seen: what was noted of the
+				// coins of a later date no longer counts.
+				nextFirstDate = coin.SweepAt
+				nextTakesAFifth, nextIsSetAsideWhole = false, false
+			}
+			whole := false
 			if sweepEnabled() {
 				_, left := sweepAmounts(coin.Amount.Units())
-				nextIsSetAsideWhole = left == 0
+				whole = left == 0
+			}
+			if whole {
+				nextIsSetAsideWhole = true
+			} else {
+				nextTakesAFifth = true
 			}
 		}
 	}
@@ -250,12 +264,16 @@ func describeCoinDates(coins []SpendableCoin, height int64, heightKnown bool) []
 			fmt.Sprintf("To keep it, spend or renew each coin it is on before that coin's next date. The earliest: before the end of block #%d%s. After a coin's date, what was set aside on it goes to the vault.", takeBackBy, when(takeBackBy)))
 	}
 	if nextFirstDate > 0 {
-		what := "a fifth of it is set aside"
-		if nextIsSetAsideWhole {
+		whose, what, unless := "Oldest coin", "a fifth of it is set aside", "unless it is spent before then"
+		switch {
+		case nextIsSetAsideWhole && nextTakesAFifth:
+			whose, unless = "Oldest coins", "unless they are spent before then"
+			what = "a fifth of each is set aside, and all of any coin too small to lose a fifth"
+		case nextIsSetAsideWhole:
 			what = "all of it is set aside, because it is too small to lose a fifth"
 		}
 		lines = append(lines,
-			fmt.Sprintf("Oldest coin: at the end of block #%d%s %s, unless it is spent before then.", nextFirstDate, when(nextFirstDate), what),
+			fmt.Sprintf("%s: at the end of block #%d%s %s, %s.", whose, nextFirstDate, when(nextFirstDate), what, unless),
 			"What is set aside can be taken back by renewing in the seven years after; renewing before the date avoids it.")
 	}
 	if len(lines) > 0 {
