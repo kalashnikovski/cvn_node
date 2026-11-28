@@ -90,7 +90,12 @@ func sweepAmounts(units int64) (swept, kept int64) {
 	}
 	swept = units / Params.Economics.SweepDivisor
 	kept = units - swept
-	if kept < minimumOutputUnits() {
+	// Too small to lose a fifth: what is left would be under the smallest
+	// coin allowed. The same goes for a coin whose fifth rounds down to
+	// nothing, which can only be on figures where the smallest coin is
+	// under the divisor. No network has such figures, and the sweep must
+	// not depend on that to have something to do with every coin.
+	if swept == 0 || kept < minimumOutputUnits() {
 		return units, 0
 	}
 	return swept, kept
@@ -124,6 +129,15 @@ func loadSweepRecords(dbTx *bbolt.Tx, height int64) ([]SweptCoin, error) {
 	for _, record := range records {
 		if !coinRecordSound(record.Before) {
 			return nil, fmt.Errorf("the record of the sweep of block #%d holds a coin whose amount cannot be read: this node's database is damaged", height)
+		}
+		// A sweep keeps every coin it touches but one: a coin whose amount
+		// was nought, all of it having been set aside one date before, is
+		// taken. A record that says a coin with an amount was not kept
+		// would keep that coin from ever being looked at again, on this
+		// node alone, with every sum still right. So the mark is held to
+		// the coin it stands beside.
+		if record.Kept != (record.Before.Amount.Units() > 0) || record.Before.SpendUnits() <= 0 {
+			return nil, fmt.Errorf("the record of the sweep of block #%d does not agree with a coin it holds: this node's database is damaged", height)
 		}
 	}
 	return records, nil

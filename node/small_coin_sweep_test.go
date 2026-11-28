@@ -196,15 +196,21 @@ func TestTheOwnerOfASmallCoinSetAsideWholeTakesItBack(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the wallet could not renew a small coin set aside whole: %v", err)
 	}
+	oldKey, _ := theCoinOf(t, owner)
 	mineNext(t, timestamp, testAddress("other"), renewal) // block 8
 	wantCoin(t, "after its owner renewed it", owner, 10000, 0, 8)
 
 	// The old coin's second date passes and takes nothing.
 	mineTo(t, timestamp, 12, testAddress("other"))
 	wantCoin(t, "after the old coin's second date", owner, 10000, 0, 8)
-	key, _ := theCoinOf(t, owner)
-	if recorded, _ := sweepRecordOf(12, key); recorded {
-		t.Error("block 12's sweep touched a coin that was renewed at block 8")
+	newKey, _ := theCoinOf(t, owner)
+	for _, key := range []string{oldKey, newKey} {
+		if recorded, _ := sweepRecordOf(12, key); recorded {
+			t.Errorf("block 12's sweep recorded coin %s; the old coin was spent at block 8 and the new one is not due", key)
+		}
+	}
+	if oldKey == newKey {
+		t.Fatal("the renewal did not make a new coin")
 	}
 	nothingCreatedOrLost(t, "after the old coin's second date")
 

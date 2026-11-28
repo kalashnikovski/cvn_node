@@ -221,6 +221,7 @@ func textWalletSend(ask func(string) string, reader *bufio.Reader) {
 // a date.
 func describeCoinDates(coins []SpendableCoin, height int64, heightKnown bool) []string {
 	var setAside, takeBackBy, nextFirstDate int64
+	nextIsSetAsideWhole := false // the coin of that date is too small to lose a fifth
 	for _, coin := range coins {
 		if coin.HeldUnits > 0 {
 			setAside += coin.HeldUnits
@@ -229,6 +230,11 @@ func describeCoinDates(coins []SpendableCoin, height int64, heightKnown bool) []
 			}
 		} else if coin.SweepAt > 0 && (nextFirstDate == 0 || coin.SweepAt < nextFirstDate) {
 			nextFirstDate = coin.SweepAt
+			nextIsSetAsideWhole = false
+			if sweepEnabled() {
+				_, left := sweepAmounts(coin.Amount.Units())
+				nextIsSetAsideWhole = left == 0
+			}
 		}
 	}
 	when := func(block int64) string {
@@ -244,8 +250,12 @@ func describeCoinDates(coins []SpendableCoin, height int64, heightKnown bool) []
 			fmt.Sprintf("To keep it, spend or renew each coin it is on before that coin's next date. The earliest: before the end of block #%d%s. After a coin's date, what was set aside on it goes to the vault.", takeBackBy, when(takeBackBy)))
 	}
 	if nextFirstDate > 0 {
+		what := "a fifth of it is set aside"
+		if nextIsSetAsideWhole {
+			what = "all of it is set aside, because it is too small to lose a fifth"
+		}
 		lines = append(lines,
-			fmt.Sprintf("Oldest coin: at the end of block #%d%s a fifth of it is set aside, unless it is spent before then.", nextFirstDate, when(nextFirstDate)),
+			fmt.Sprintf("Oldest coin: at the end of block #%d%s %s, unless it is spent before then.", nextFirstDate, when(nextFirstDate), what),
 			"What is set aside can be taken back by renewing in the seven years after; renewing before the date avoids it.")
 	}
 	if len(lines) > 0 {

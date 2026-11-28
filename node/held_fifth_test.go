@@ -1054,7 +1054,10 @@ func trySweepByHand(db *bbolt.DB, coin UTXORecord) (after UTXORecord, toVault in
 		if err := bBlocks.Put(chainWorkKey(1), blockOne); err != nil {
 			return err
 		}
-		if err := storeSweepRecords(dbTx, 1, []SweptCoin{{Key: key, Before: coin, Kept: true}}); err != nil {
+		// What the coin was before block 1's sweep does not matter here,
+		// only that the sweep kept it: so it had an amount.
+		earlier := UTXORecord{Amount: UnitsAmount(cvn("1")), Recipient: coin.Recipient}
+		if err := storeSweepRecords(dbTx, 1, []SweptCoin{{Key: key, Before: earlier, Kept: true}}); err != nil {
 			return err
 		}
 		var changed bool
