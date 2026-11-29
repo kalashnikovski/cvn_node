@@ -29,6 +29,9 @@ import (
 func TestRound6HonestSourceIsSetAsideWhenARivalBlockIsAdoptedDuringTheDownload(t *testing.T) {
 	t.Chdir(t.TempDir())
 	startTestChain(t, "devnet")
+	// The pass that follows, for the block that came during the download, is
+	// over before the chain is put away.
+	t.Cleanup(func() { waitForPassesToEnd(t) })
 	buildTestChain(t, 4)
 
 	// Two blocks at height 5 on the same parent, with the same date and so

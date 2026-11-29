@@ -195,6 +195,10 @@ func Run(frontendAssets embed.FS) {
 		os.Exit(1)
 	}
 	setNodePrivate(private)
+	setNodeServes(seedOnly || isPool)
+	// The nodes named with --connect are known from here on: a private node
+	// keeps to them and to the seeds from its first connection.
+	operatorSyncSources = operatorSourcesFrom(argumentValue(os.Args, "--connect"))
 	if isPool {
 		poolAddress = pool
 		CustomMinerAddress = pool
@@ -252,6 +256,10 @@ func Run(frontendAssets embed.FS) {
 
 	go serveSyncAPI()
 	StartPeerCache()
+	// From here on this node asks other nodes. A private node counts how
+	// long the seeds have been quiet from this moment, before the first
+	// question of any kind goes out.
+	countSeedSilenceFromNow()
 	go StartMeshNetwork()
 	go func() { _ = serveHTTP(listenAddress(Params.StatusPort), statusAPI()) }()
 	// Before anything else, make sure the machines this node was told of are

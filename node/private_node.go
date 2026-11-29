@@ -4,7 +4,9 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"os"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -81,6 +83,18 @@ var nodePrivate int32
 
 func nodeIsPrivate() bool { return atomic.LoadInt32(&nodePrivate) == 1 }
 
+// nodeServes is 1 on a node that serves the network: a seed or a pool. It
+// only changes what the node says of itself on the screen.
+var nodeServes int32
+
+func setNodeServes(serves bool) {
+	value := int32(0)
+	if serves {
+		value = 1
+	}
+	atomic.StoreInt32(&nodeServes, value)
+}
+
 func setNodePrivate(private bool) {
 	value := int32(0)
 	if private {
@@ -107,7 +121,16 @@ func privacyRequested(args []string, servesTheNetwork bool) (bool, error) {
 // privacyLine says on the screen which of the two this node is.
 func privacyLine() string {
 	if nodeIsPrivate() {
-		return "🔒 [PRIVATE] This node is private. It does not ask the router to open ports, asks other nodes not to pass its address on, and connects to the seeds only. To let other nodes connect to it and help the network, start it with --public (on Windows: LaunchMinerPublic.bat)."
+		calls := "connects only to the seeds and to any node its owner named"
+		if !nodeHasTrustedNodes() {
+			calls = "would connect to the seeds only, but this network has none and its owner named no node, so it connects to whichever nodes it knows of"
+		}
+		return "🔒 [PRIVATE] This node is private. It does not ask the router to open ports, asks other nodes not to pass its address on, and " + calls + ". To let other nodes connect to it and help the network, start it with --public (on Windows: LaunchMinerPublic.bat)."
+	}
+	if atomic.LoadInt32(&nodeServes) == 1 {
+		// A seed's address is in the program, and a pool's is given to its
+		// miners: neither is told how to hide.
+		return "🌍 [PUBLIC] This node is public. Other nodes may connect to it and are told its address."
 	}
 	return "🌍 [PUBLIC] This node is public. Other nodes may connect to it and are told its address. To keep its address to the seeds, start it with --private."
 }
@@ -230,8 +253,15 @@ func considerCallingBack(address string) {
 	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() && Params.ListenHost == "" {
 		return
 	}
+	// How lately it was called is kept by the name the limits on an address
+	// are kept by (see limitKey), so that one owner of many IPv6 addresses is
+	// called once in a while and not once for each of them.
+	callKey := address
+	if key := limitKey(host); key != host {
+		callKey = key
+	}
 	peerProofs.Lock()
-	if at, called := peerProofs.called[address]; called && time.Since(at) < peerCallBackEvery {
+	if at, called := peerProofs.called[callKey]; called && time.Since(at) < peerCallBackEvery {
 		peerProofs.Unlock()
 		return
 	}
@@ -245,10 +275,10 @@ func considerCallingBack(address string) {
 		peerProofs.Unlock()
 		return // enough calls are under way; its next hello will do
 	}
-	if _, known := peerProofs.called[address]; !known && len(peerProofs.called) >= 2*MaxPeerMapCapacity {
+	if _, known := peerProofs.called[callKey]; !known && len(peerProofs.called) >= 2*MaxPeerMapCapacity {
 		dropOldestLocked(peerProofs.called)
 	}
-	peerProofs.called[address] = time.Now()
+	peerProofs.called[callKey] = time.Now()
 	peerProofs.Unlock()
 	inBackground(func() {
 		defer func() { <-peerCallBackPlaces }()
@@ -267,6 +297,16 @@ func nodeAsksItsRouter() bool { return !nodeIsPrivate() }
 // this node (Unix seconds). A private node goes by it.
 var lastSeedAnswer int64
 
+// countSeedSilenceFromNow starts the count of how long the seeds have been
+// quiet. It is called when the node is about to ask its first node. The
+// count used to start when the program read its settings; a node that then
+// waited more than a minute and a half for its first block's Bitcoin block,
+// or to open a large chain file, began as if the seeds had gone quiet and
+// called every node it remembered (review of the round 12 mends).
+func countSeedSilenceFromNow() {
+	atomic.StoreInt64(&lastSeedAnswer, time.Now().Unix())
+}
+
 // noteAnswerFrom records an answer from a node this one called.
 func noteAnswerFrom(address string) {
 	if isTrustedAddress(address) {
@@ -284,21 +324,73 @@ func seedsHaveGoneQuiet() bool {
 // seed's or one this node's owner named: with --connect, in miner_config.json,
 // or among the network's own extra download addresses.
 func isTrustedAddress(address string) bool {
+	address = strings.TrimSpace(address)
 	host := hostOfAddress(address)
 	if host == "" {
 		return false
 	}
-	if isSeedHost(host) {
+	// A node-to-node address is trusted at the network's own ports, or
+	// exactly as this node's owner wrote it. A list from a stranger can name
+	// any port of a seed's machine, and that used to pass for the seed
+	// (outside review, round 12, finding 6).
+	offPort := false
+	if !strings.Contains(address, "://") {
+		if _, port, err := net.SplitHostPort(address); err == nil && port != Params.gossipPortText() && port != Params.syncPortText() {
+			offPort = true
+		}
+	}
+	// The seeds first: they are the usual answer, and need no list read.
+	if !offPort && isSeedHost(host) {
 		return true
 	}
-	named := append(append([]string{}, loadStaticMeshSeeds()...), operatorSyncSources...)
-	named = append(named, Params.ExtraSyncURLs...)
-	for _, other := range named {
-		if hostOfAddress(other) == host {
+	for _, other := range ownerNamedNodes() {
+		if offPort {
+			if strings.TrimSpace(other) == address {
+				return true
+			}
+		} else if hostOfAddress(other) == host {
 			return true
 		}
 	}
 	return false
+}
+
+// ownerNamedNodes lists the nodes this node's owner named: in
+// miner_config.json, with --connect, and the network's own extra download
+// addresses. (With nothing named in miner_config.json, the first of these
+// is the seeds themselves.)
+func ownerNamedNodes() []string {
+	named := append(append([]string{}, staticMeshSeeds()...), operatorSyncSources...)
+	return append(named, Params.ExtraSyncURLs...)
+}
+
+// nodeHasTrustedNodes reports whether there is any node a private node
+// keeps to: a seed, or one its owner named.
+func nodeHasTrustedNodes() bool {
+	return len(Params.SeedHosts) > 0 || len(ownerNamedNodes()) > 0
+}
+
+var staticMeshSeedsKept struct {
+	sync.Mutex
+	stamp string
+	list  []string
+}
+
+// staticMeshSeeds is loadStaticMeshSeeds without reading miner_config.json
+// each time: the file is read again only when it has changed. Whether a
+// node may be called is asked many times a second.
+func staticMeshSeeds() []string {
+	stamp := "none"
+	if info, err := os.Stat("miner_config.json"); err == nil {
+		stamp = info.ModTime().String() + "|" + strconv.FormatInt(info.Size(), 10)
+	}
+	stamp += "|" + strings.Join(Params.SeedHosts, ",") + "|" + Params.gossipPortText()
+	staticMeshSeedsKept.Lock()
+	defer staticMeshSeedsKept.Unlock()
+	if staticMeshSeedsKept.stamp != stamp {
+		staticMeshSeedsKept.stamp, staticMeshSeedsKept.list = stamp, loadStaticMeshSeeds()
+	}
+	return staticMeshSeedsKept.list
 }
 
 // hostOfAddress takes the host out of "host:port", a URL, or a bare host.
@@ -319,10 +411,13 @@ func hostOfAddress(address string) string {
 // mayCall reports whether this node may open a connection to an address. A
 // public node may call anyone. A private node calls the seeds and the nodes
 // its owner named; a node it calls learns its address, so it calls no other,
-// unless the seeds have gone quiet. On a network with no seeds there is
-// nobody else to call, and it calls whom it knows.
+// unless the seeds have gone quiet. On a network with no seeds, where its
+// owner named no node either, there is nobody else to call, and it calls
+// whom it knows. (It used to do so on any network with no seeds, also when
+// its owner had named the nodes to keep to: outside review, round 12,
+// finding 5.)
 func mayCall(address string) bool {
-	if !nodeIsPrivate() || len(Params.SeedHosts) == 0 {
+	if !nodeIsPrivate() || !nodeHasTrustedNodes() {
 		return true
 	}
 	return isTrustedAddress(address) || seedsHaveGoneQuiet()
@@ -349,7 +444,7 @@ func runPrivacyWatch() {
 	widened := false
 	for {
 		time.Sleep(20 * time.Second)
-		if !nodeIsPrivate() || len(Params.SeedHosts) == 0 {
+		if !nodeIsPrivate() || !nodeHasTrustedNodes() {
 			continue
 		}
 		quiet := seedsHaveGoneQuiet()

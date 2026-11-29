@@ -192,7 +192,7 @@ func runRelayUplink(address string, announcedID string) {
 	writeFrame(conn, "RELAY_SUBSCRIBE:"+announcedID)
 	// A far end running an older version does not know this line and lets
 	// it pass; it is then sent whole blocks, as before.
-	writeFrame(conn, "RELAY_FEATURES:"+relayFeatureAnnounce)
+	writeFrame(conn, "RELAY_FEATURES:"+relayFeaturesSaid)
 	writeFrame(conn, peerPing())
 
 	stopPinging := make(chan struct{})
@@ -205,6 +205,15 @@ func runRelayUplink(address string, announcedID string) {
 			case <-stopPinging:
 				return
 			case <-ticker.C:
+				if !mayCall(address) {
+					// A private node opened this connection while the seeds
+					// were quiet. They answer again, so it is closed. It used
+					// to stay open for good, and the node at the other end
+					// went on seeing this node's address and every block it
+					// found (outside review, round 12).
+					conn.Close()
+					return
+				}
 				writeFrame(conn, peerPing())
 			}
 		}
@@ -215,8 +224,9 @@ func runRelayUplink(address string, announcedID string) {
 	// a stranger had only to say hello, wait to be called, and could then
 	// send announcements as fast as the line carried them, each one a read
 	// of the database, an entry in a table and a line in the log.
-	rateLimiter := GetIPRateLimiter(farHost)
-	transferLimiter := GetIPRateLimiter("transfers|" + farHost)
+	who := limitKey(farHost)
+	rateLimiter := GetIPRateLimiter(who)
+	transferLimiter := GetIPRateLimiter("transfers|" + who)
 
 	// And to the same room for large messages (see frameRoom).
 	room := frameRoomFor(farHost)
@@ -247,12 +257,26 @@ func runRelayUplink(address string, announcedID string) {
 
 		switch {
 		case strings.HasPrefix(msg, "RELAY_FEATURES:"):
-			if strings.Contains(msg, relayFeatureAnnounce) {
-				noteConnectionAnnounces(conn)
+			if strings.Contains(msg, relayFeatureAnnounce) && noteConnectionAnnounces(conn) {
+				// The far end is told which block this node has on top. If it
+				// does not hold that block it asks for it, and so learns that
+				// this node is ahead of it or on another branch. A seed that
+				// was restarted used to learn nothing of the blocks a private
+				// miner found while it was away, until the miner found
+				// another (outside review, round 12).
+				announceTipDown(conn)
 			}
 
+		case strings.HasPrefix(msg, "CHAIN_ASK:"):
+			// A question about this node's chain (see chain_ask.go). It is
+			// answered here and nowhere else: this node opened this
+			// connection. For a private node the node asking is a seed, or
+			// one its owner named; for a public node it is any node it
+			// called, which is why the answers are paced and few at once.
+			answerChainQuestion(conn, strings.TrimPrefix(msg, "CHAIN_ASK:"))
+
 		case strings.HasPrefix(msg, "BLOCK_ANNOUNCE:"):
-			handleBlockAnnouncement(conn, farHost, strings.TrimPrefix(msg, "BLOCK_ANNOUNCE:"))
+			handleBlockAnnouncement(conn, who, strings.TrimPrefix(msg, "BLOCK_ANNOUNCE:"))
 
 		case strings.HasPrefix(msg, "BLOCK_REQUEST:"):
 			handleBlockRequest(conn, strings.TrimPrefix(msg, "BLOCK_REQUEST:"))
@@ -285,11 +309,7 @@ func runRelayUplink(address string, announcedID string) {
 
 		case strings.HasPrefix(msg, "PEER_LIST:"):
 			// The far end answered our ping with a signed list: it is alive.
-			PeerMapMutex.Lock()
-			if _, known := ActivePeerMap[address]; known || len(ActivePeerMap) < MaxPeerMapCapacity {
-				ActivePeerMap[address] = time.Now()
-			}
-			PeerMapMutex.Unlock()
+			noteHeardFrom(address)
 			noteAnswerFrom(address)
 			listed, err := decodePeerList([]byte(strings.TrimPrefix(msg, "PEER_LIST:")))
 			if err == nil && listAsksNotToBeListed(listed) {
@@ -306,9 +326,11 @@ func runRelayUplink(address string, announcedID string) {
 			}
 			if err == nil {
 				relayUplinkMutex.Lock()
-				for _, peer := range listed {
-					peer = strings.TrimSpace(strings.ReplaceAll(peer, "\r", ""))
-					if !looksLikePeerAddress(peer) || strings.HasPrefix(peer, "127.0.0.1") || len(relayCandidates) >= MaxPeerMapCapacity {
+				for _, entry := range listed {
+					// Only an address at the network's own port, written one
+					// way (see listedPeerAddress).
+					peer, wellFormed := listedPeerAddress(entry)
+					if !wellFormed || strings.HasPrefix(peer, "127.0.0.1") || len(relayCandidates) >= MaxPeerMapCapacity {
 						continue
 					}
 					relayCandidates[peer] = time.Now()
@@ -341,7 +363,7 @@ func runRelayUplink(address string, announcedID string) {
 				relayUplinkMutex.Unlock()
 				return
 			}
-			askForMissingParent(conn, farHost, incomingBlock)
+			askForMissingParent(conn, who, incomingBlock)
 			go ProcessIncomingWireBlockWithDelay(incomingBlock)
 
 		case strings.HasPrefix(msg, "TX_BROADCAST:"):

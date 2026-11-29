@@ -329,8 +329,12 @@ What private does not hide, so that nobody is misled:
 - If no seed node answers for a minute and a half, your node connects to the public nodes it knows of, so as not to be cut off, and those see your address. It says so on the screen when it starts doing this and when it stops.
 - Your balance, your transfers and the address your mining is paid to are public on this chain in any case. What is kept back is which internet connection they belong to.
 - Private stops the program asking your router to open ports. A port you opened in your router by hand stays open until you close it. One that an earlier version of the program asked for closes by itself within the hour.
+- The program still listens on the network's ports. At home, behind a router that lets nothing in, nobody outside can reach them. On a machine with an internet address of its own, such as a rented server, anybody can: they can see that a CVN node runs there and which block it has reached. If that matters to you, close those ports in that machine's firewall. A private node needs nobody to connect to it. (The address your mining is paid to is told only to programs on the machine itself.)
+- For about an hour around the start of a launch network the program fetches Bitcoin block headers from computers on the Bitcoin network (see "What the program contacts" below). Those see your internet address, as they see that of anyone who uses Bitcoin. They learn nothing about CVN from it.
 
-A node that does not mine (`--no-mining`) and a pool are there to serve the network, so they are public unless started with `--private`. Nodes you name with `--connect` are treated as you treat the seeds.
+A node that does not mine (`--no-mining`) and a pool are there to serve the network, so they are public unless started with `--private`. Nodes you name with `--connect` are treated as you treat the seeds: a private node keeps to them and to the seeds, also on a network that has no seeds.
+
+Nobody can download blocks from a private node, because nobody can connect to it. So that its blocks are never stranded, a seed that is missing some of them asks for them down the connection the private node itself opened. Nothing about this needs setting up.
 
 ### If the seed nodes cannot be reached, or you do not trust them
 

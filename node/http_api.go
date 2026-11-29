@@ -233,7 +233,7 @@ func syncAPI() *http.ServeMux {
 		// ask, so each caller has an allowance, and only a few lists are
 		// made at once. A wallet asks once or twice for a transfer.
 		host, _, _ := net.SplitHostPort(r.RemoteAddr)
-		if !coinListAllowance(host).Allow() {
+		if !coinListAllowance(limitKey(host)).Allow() {
 			http.Error(w, `{"error":"too many requests for coins from this address; try again in a few seconds"}`, http.StatusTooManyRequests)
 			return
 		}
@@ -290,6 +290,20 @@ func coinListAllowance(host string) *TokenBucket {
 	return limiter
 }
 
+// askedAsThisMachine reports whether a request named this machine itself as
+// where it was going: "localhost" or a loopback address. A web page open in
+// a browser on this machine can point its own name at this machine and so
+// send a request that arrives from here; such a request still carries the
+// page's name, and is not one of this machine's own programs asking.
+func askedAsThisMachine(hostHeader string) bool {
+	host := hostHeader
+	if name, _, err := net.SplitHostPort(hostHeader); err == nil {
+		host = name
+	}
+	host = strings.Trim(host, "[]")
+	return strings.EqualFold(host, "localhost") || isThisMachine(host)
+}
+
 // serveSyncAPI answers the first set for as long as the program runs.
 func serveSyncAPI() {
 	pages := syncAPI()
@@ -311,18 +325,26 @@ func statusAPI() *http.ServeMux {
 		tip := GetLatestBlockInternal()
 		StateMutex.RUnlock()
 		races, racedOver, racesSince := blockRaceCount(tip.Index)
+		// The address this node mines to is told to programs on this machine
+		// only: the wallet beside it shows that address's balance by default.
+		// It used to be told to anyone who asked. On a machine with an
+		// internet address of its own that tied the address coins are paid to
+		// to the machine that mines them, which is what a private node keeps
+		// to itself (outside review, round 12).
+		minerAddress := ""
+		if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil && isThisMachine(host) && askedAsThisMachine(r.Host) {
+			minerAddress = strings.TrimSpace(CustomMinerAddress)
+		}
 		json.NewEncoder(w).Encode(map[string]interface{}{
 			"status":   "ONLINE",
 			"height":   tip.Index,
 			"tip_hash": tip.Hash,
 			// Heights at which this node saw two blocks compete, out of how
 			// many blocks, since it started (see block_races.go).
-			"races":        races,
-			"races_blocks": racedOver,
-			"races_since":  racesSince.Unix(),
-			// The address this node mines to, so a wallet on the same machine can
-			// show the right balance by default.
-			"miner_address": strings.TrimSpace(CustomMinerAddress),
+			"races":         races,
+			"races_blocks":  racedOver,
+			"races_since":   racesSince.Unix(),
+			"miner_address": minerAddress,
 		})
 	})
 	return mirrorMux

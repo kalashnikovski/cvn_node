@@ -5,6 +5,8 @@ package node
 import (
 	"encoding/json"
 	"net"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -103,7 +105,13 @@ func TestMultiNodeAPrivateMinerIsNamedByNobody(t *testing.T) {
 	}
 	t.Logf("with the seeds up: every node at block #%d, and the private miner named by nobody", miner.height())
 
-	// THE SEEDS STOP.
+	// THE SEEDS STOP. Not before the miner has heard of the public node: it
+	// learns of other nodes from the lists the seeds answer its hellos with,
+	// one hello every fifteen seconds, and a miner that never heard of the
+	// public node has nobody to turn to. (When everything above happened to
+	// take four seconds, the seeds were stopped before that hello, and this
+	// test failed for a reason that has nothing to do with what it tests.)
+	time.Sleep(relayPingInterval + 10*time.Second)
 	seedA.stopNode()
 	seedB.stopNode()
 	c.eventually(4*time.Minute, "the private miner did not turn to the public node when the seeds went quiet", func() bool {
@@ -131,4 +139,53 @@ func TestMultiNodeAPrivateMinerIsNamedByNobody(t *testing.T) {
 		}
 	}
 	t.Logf("with the seeds back: every node at block #%d", height)
+}
+
+// A SEED THAT LOST ITS CHAIN, AND A MINER NOBODY CAN CALL
+//
+// One seed and one miner, started the way a miner is started, which makes it
+// private: it opens no port and nobody can download from it. The seed stops
+// and its chain file is lost. The miner goes on alone until it is further
+// ahead than a gap is mended one block at a time. Then the seed is started
+// again, with nothing.
+//
+// The miner is now the only node that holds the chain. The seed must get all
+// of it down the connection the miner opens to it: the miner says which
+// block it has on top, the seed asks for it, sees it is far behind, and asks
+// the miner for the blocks in batches (chain_ask.go). Before that existed
+// the seed had nobody it could download from and stayed where it was
+// (outside review, round 12, findings 1 and 3).
+func TestMultiNodeASeedGetsItsChainBackFromAPrivateMiner(t *testing.T) {
+	c := newLocalCluster(t)
+	_, _, address := newTestWallet(t)
+	seed := c.seed("seed", 1, []int{1}).startNode()
+	miner := c.miner("private-miner", 11, []int{1}, address).startNode()
+	c.waitForAgreement(3*time.Minute, 3, seed, miner)
+	if !strings.Contains(miner.log(), "[PRIVATE] This node is private") {
+		t.Fatal("set-up: the miner is not private")
+	}
+
+	// THE SEED STOPS AND LOSES ITS CHAIN.
+	seed.stopNode()
+	chainFile := filepath.Join(seed.folder, Params.DatabaseFile)
+	if err := os.Remove(chainFile); err != nil {
+		t.Fatalf("set-up: the seed's chain file could not be removed: %v", err)
+	}
+	const farEnough = missingParentWalk + 3
+	c.eventually(12*time.Minute, "the miner did not go on alone while the seed was away", func() bool {
+		return miner.height() >= farEnough
+	})
+	reached := miner.height()
+	t.Logf("with the seed away the miner went on alone to block #%d", reached)
+
+	// THE SEED COMES BACK WITH NOTHING.
+	seed.startNode()
+	height, _ := c.waitForAgreement(8*time.Minute, reached, seed, miner)
+	if !strings.Contains(seed.log(), "Comparing our chain with wire://"+miner.host) {
+		t.Errorf("the seed holds the miner's chain, but its log does not say that it asked the miner down the miner's connection")
+	}
+	if strings.Contains(seed.log(), miner.host+":"+strconv.Itoa(Params.SyncPort)) {
+		t.Errorf("the seed's log names the miner's download port, which a private miner does not open to it")
+	}
+	t.Logf("the seed came back with nothing and holds the miner's chain again, at block #%d", height)
 }

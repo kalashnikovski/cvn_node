@@ -119,10 +119,10 @@ func TestABlockWithoutItsParentHasTheParentAskedForDownTheSameConnection(t *test
 	const sender = "10.0.0.7"
 
 	for _, block := range []Block{
-		{Index: 4, PrevHash: tip.Hash, Hash: testHash("a")},                               // the next block
-		{Index: 3, PrevHash: testHash("b"), Hash: testHash("c")},                          // a rival of the newest
-		{Index: 2, PrevHash: testHash("b"), Hash: testHash("c")},                          // below it
-		{Index: 3 + 2 + missingParentReach, PrevHash: testHash("d"), Hash: testHash("e")}, // too far ahead
+		{Index: 4, PrevHash: tip.Hash, Hash: testHash("a")},                              // the next block
+		{Index: 3, PrevHash: testHash("b"), Hash: testHash("c")},                         // a rival of the newest
+		{Index: 2, PrevHash: testHash("b"), Hash: testHash("c")},                         // below it
+		{Index: 3 + 2 + missingParentWalk, PrevHash: testHash("d"), Hash: testHash("e")}, // too far ahead
 		{Index: 5, PrevHash: "not an identifier", Hash: testHash("f")},
 	} {
 		askForMissingParent(near, sender, block)
@@ -151,10 +151,10 @@ func TestABlockWithoutItsParentHasTheParentAskedForDownTheSameConnection(t *test
 		t.Errorf("the same parent was asked for %d more time(s)", got)
 	}
 	// As far ahead as a gap is mended this way.
-	farthest := Block{Index: 3 + 1 + missingParentReach, PrevHash: testHash("7"), Hash: testHash("6")}
+	farthest := Block{Index: 3 + 1 + missingParentWalk, PrevHash: testHash("7"), Hash: testHash("6")}
 	askForMissingParent(near, sender, farthest)
 	if got, last := howManyAsked(asked, 300*time.Millisecond); got != 1 || last.Height != farthest.Index-1 {
-		t.Errorf("a block %d ahead led to %d request(s), the last for block %d; want one for its parent", missingParentReach+1, got, last.Height)
+		t.Errorf("a block %d ahead led to %d request(s), the last for block %d; want one for its parent", missingParentWalk+1, got, last.Height)
 	}
 }
 

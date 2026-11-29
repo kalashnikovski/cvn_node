@@ -224,9 +224,11 @@ func StartMeshNetwork() {
 		}
 
 		remoteIP, _, _ := net.SplitHostPort(conn.RemoteAddr().String())
+		// The name the limits on this address are kept by (see limitKey).
+		who := limitKey(remoteIP)
 
 		BlacklistMutex.Lock()
-		bannedUntil, isBanned := MaliciousIPBlacklist[remoteIP]
+		bannedUntil, isBanned := MaliciousIPBlacklist[who]
 		if isBanned && time.Now().Before(bannedUntil) {
 			BlacklistMutex.Unlock()
 			conn.Close()
@@ -235,13 +237,13 @@ func StartMeshNetwork() {
 		BlacklistMutex.Unlock()
 
 		IPRegistryMutex.Lock()
-		currentActiveSlots := IPConnectionRegistry[remoteIP]
+		currentActiveSlots := IPConnectionRegistry[who]
 		if currentActiveSlots >= maxConnectionsPerAddress {
 			IPRegistryMutex.Unlock()
 			conn.Close()
 			continue
 		}
-		IPConnectionRegistry[remoteIP] = currentActiveSlots + 1
+		IPConnectionRegistry[who] = currentActiveSlots + 1
 		IPRegistryMutex.Unlock()
 
 		// A seed is always let in. The other places are first come, first
@@ -255,7 +257,7 @@ func StartMeshNetwork() {
 		case MaxMeshConnectionPool <- struct{}{}:
 			go serveInboundConnection(conn, true)
 		default:
-			decrementIPConnection(remoteIP)
+			decrementIPConnection(who)
 			conn.Close()
 		}
 	}
@@ -289,6 +291,7 @@ func decrementIPConnection(ip string) {
 }
 
 func flagMalformedIP(ip string) {
+	ip = limitKey(ip)
 	IPRegistryMutex.Lock()
 	IPMalformedTrack[ip]++
 	count := IPMalformedTrack[ip]
@@ -301,6 +304,41 @@ func flagMalformedIP(ip string) {
 		log.Printf("🚫 [NETWORK] %s has sent ten malformed messages. Nothing is taken from it for 5 minutes.\n", ip)
 		BlacklistMutex.Unlock()
 	}
+}
+
+// limitKey is the name the limits on an address are kept by: how many
+// connections it holds, how many messages it may send, how many blocks it
+// may announce, whether it is refused. An IPv4 address is itself. An IPv6
+// address is its first 64 bits: whoever has one such address has all the
+// others that share those bits, and could step round every limit by taking
+// the next address (outside review, round 12, finding 8).
+func limitKey(host string) string { return minerAddressKey(host) }
+
+// noteHeardFrom records that a node was heard from just now. When the list
+// is full, the node heard from longest ago gives way, but never a seed. A
+// seed used to give way like any other, and a node that this one had called
+// and had an answer from was not put on a full list at all, so that two
+// hundred hellos from strangers left a node without its seeds on the list
+// (outside review, round 12, finding 7).
+func noteHeardFrom(address string) {
+	PeerMapMutex.Lock()
+	defer PeerMapMutex.Unlock()
+	if _, known := ActivePeerMap[address]; !known && len(ActivePeerMap) >= MaxPeerMapCapacity {
+		oldest, oldestAt := "", time.Now()
+		for other, at := range ActivePeerMap {
+			if host, _, err := net.SplitHostPort(other); err == nil && isSeedHost(host) {
+				continue
+			}
+			if oldest == "" || at.Before(oldestAt) {
+				oldest, oldestAt = other, at
+			}
+		}
+		if oldest == "" {
+			return
+		}
+		delete(ActivePeerMap, oldest)
+	}
+	ActivePeerMap[address] = time.Now()
 }
 
 // maxConnectionsPerAddress is how many connections one address may hold.
@@ -321,12 +359,14 @@ func isSeedHost(host string) bool {
 func serveInboundConnection(conn net.Conn, pooled bool) {
 	remoteAddr := conn.RemoteAddr().String()
 	remoteIP, _, _ := net.SplitHostPort(remoteAddr)
-	rateLimiter := GetIPRateLimiter(remoteIP)
+	// The name the limits on this address are kept by (see limitKey).
+	who := limitKey(remoteIP)
+	rateLimiter := GetIPRateLimiter(who)
 
 	// Transfers have an allowance of their own. When they shared one with
 	// everything else, a node that passed on a burst of transfers could have
 	// its next block ignored by the receiver.
-	transferLimiter := GetIPRateLimiter("transfers|" + remoteIP)
+	transferLimiter := GetIPRateLimiter("transfers|" + who)
 
 	// The room this connection's present message takes (see frameRoom).
 	room := frameRoomFor(remoteIP)
@@ -338,7 +378,7 @@ func serveInboundConnection(conn net.Conn, pooled bool) {
 		unregisterRelaySubscriber(conn)
 		forgetRelayConnection(conn)
 		conn.Close()
-		decrementIPConnection(remoteIP)
+		decrementIPConnection(who)
 		if pooled {
 			<-MaxMeshConnectionPool
 		}
@@ -354,6 +394,8 @@ func serveInboundConnection(conn net.Conn, pooled bool) {
 		held = taken
 		if err == errNoRoomForFrame {
 			noteFrameWithoutRoom(remoteIP)
+			// It may have been the answer to a question this node asked.
+			failAsksOn(conn)
 			if withoutRoom++; withoutRoom >= framesWithoutRoomAtMost {
 				return
 			}
@@ -394,13 +436,24 @@ func serveInboundConnection(conn net.Conn, pooled bool) {
 		if strings.HasPrefix(msg, "RELAY_FEATURES:") {
 			// The other end says what it understands. It is told the same
 			// about this node, once.
+			if saysFeature(msg, relayFeatureAsk) {
+				noteConnectionAnswersQuestions(conn)
+			}
 			if strings.Contains(msg, relayFeatureAnnounce) && noteConnectionAnnounces(conn) {
 				writeFrame(conn, "RELAY_FEATURES:"+relayFeatureAnnounce)
 			}
 			continue
 		}
+		// An answer to a question this node put down this connection (see
+		// chain_ask.go). Questions are not answered here. A node answers only
+		// down a connection it opened itself, so nobody who merely connects
+		// can have it read its chain out.
+		if strings.HasPrefix(msg, "CHAIN_ANSWER:") {
+			deliverChainAnswer(conn, strings.TrimPrefix(msg, "CHAIN_ANSWER:"))
+			continue
+		}
 		if strings.HasPrefix(msg, "BLOCK_ANNOUNCE:") {
-			handleBlockAnnouncement(conn, remoteIP, strings.TrimPrefix(msg, "BLOCK_ANNOUNCE:"))
+			handleBlockAnnouncement(conn, who, strings.TrimPrefix(msg, "BLOCK_ANNOUNCE:"))
 			continue
 		}
 		if strings.HasPrefix(msg, "BLOCK_REQUEST:") {
@@ -423,23 +476,24 @@ func serveInboundConnection(conn net.Conn, pooled bool) {
 
 		if strings.HasPrefix(msg, "PEER_PING:") {
 			canonicalPeerKey := Params.gossipAddress(remoteIP)
-			if pingAsksNotToBeListed(msg) {
-				// A private node. No note is kept of it and it is named to
-				// nobody (see private_node.go). What it sends still arrives,
-				// and what this node sends still goes down its connection.
-				PeerMapMutex.Lock()
-				delete(ActivePeerMap, canonicalPeerKey)
-				PeerMapMutex.Unlock()
-				forgetPeerAnswered(canonicalPeerKey)
-			} else if !isOwnHost(remoteIP) {
-				// (A ping from one of this machine's own addresses is this
-				// node talking to itself; it is answered, and not kept.)
-				PeerMapMutex.Lock()
-				if _, known := ActivePeerMap[canonicalPeerKey]; !known && len(ActivePeerMap) >= MaxPeerMapCapacity {
-					dropOldestLocked(ActivePeerMap)
-				}
-				ActivePeerMap[canonicalPeerKey] = time.Now()
-				PeerMapMutex.Unlock()
+			// A hello that asks not to be listed is a private node's. No note
+			// is made of it and it is not called back (see private_node.go).
+			// What it sends still arrives, and what this node sends still goes
+			// down its connection.
+			//
+			// What is already known of its address is left as it is. It used
+			// to be struck out, and two nodes can share one address: a public
+			// node and a private miner in one house or one office. Each hello
+			// of the miner then took the public node off the list, and it was
+			// not called again for ten minutes (outside review, round 12,
+			// finding 7). A node that was public and is private now drops off
+			// by itself: nothing plain is heard from it any more, and a call
+			// to it is answered with the private mark.
+			//
+			// (A ping from one of this machine's own addresses is this node
+			// talking to itself; it is answered, and not kept.)
+			if !pingAsksNotToBeListed(msg) && !isOwnHost(remoteIP) {
+				noteHeardFrom(canonicalPeerKey)
 				// It is passed on to others only once it has answered a call.
 				considerCallingBack(canonicalPeerKey)
 			}
@@ -486,9 +540,12 @@ func serveInboundConnection(conn net.Conn, pooled bool) {
 				banPeer(remoteIP, "sent a block with invalid proof of work")
 				return
 			}
+			// A node that sends a block this one does not hold may be asked for
+			// the rest of its chain down this connection (see chain_ask.go).
+			noteBlockSender(conn, remoteIP, incomingBlock)
 			// If it came without the block it stands on, the sender is asked
 			// for that one down this connection (see askForMissingParent).
-			askForMissingParent(conn, remoteIP, incomingBlock)
+			askForMissingParent(conn, who, incomingBlock)
 			go ProcessIncomingWireBlockWithDelay(incomingBlock)
 			continue
 		}
@@ -694,6 +751,19 @@ func sendToNetwork(payload, announcement string) {
 		targets = append(targets, peer)
 	}
 	PeerMapMutex.RUnlock()
+	if nodeIsPrivate() {
+		// A private node calls the seeds and nobody else, so the seeds are
+		// always among those it may call up afresh, heard from or not.
+		for _, seed := range seedGossipAddresses() {
+			listed := isOwnGossipAddress(seed)
+			for _, target := range targets {
+				listed = listed || target == seed
+			}
+			if !listed {
+				targets = append(targets, seed)
+			}
+		}
+	}
 
 	localBypassIP := os.Getenv("CVN_BYPASS_SEED_IP")
 	if localBypassIP == "" {
@@ -715,6 +785,14 @@ func sendToNetwork(payload, announcement string) {
 			continue
 		}
 		if host, _, splitErr := net.SplitHostPort(address); splitErr == nil && reached[host] {
+			continue
+		}
+		// A node this one may not call is passed over before the count, not
+		// after. A private node used to count the eight it would call and
+		// be refused each of them afterwards, so that its block went to
+		// nobody when no connection was open (outside review, round 12,
+		// finding 12).
+		if !mayCall(address) {
 			continue
 		}
 		if called++; called > freshCallsPerMessage {
@@ -846,11 +924,7 @@ func askPeer(address string) (listed []string, answered bool) {
 	if !VerifyPayloadHMAC(payload, signature) {
 		return nil, false
 	}
-	PeerMapMutex.Lock()
-	if _, known := ActivePeerMap[address]; known || len(ActivePeerMap) < MaxPeerMapCapacity {
-		ActivePeerMap[address] = time.Now()
-	}
-	PeerMapMutex.Unlock()
+	noteHeardFrom(address)
 	noteAnswerFrom(address)
 	listed, err = decodePeerList([]byte(strings.TrimPrefix(response, "PEER_LIST:")))
 	if err != nil {
@@ -874,12 +948,14 @@ func askForPeers(address string) {
 		return
 	}
 	greeted := make(map[string]bool)
-	for _, other := range listed {
+	for _, entry := range listed {
 		if len(greeted) >= peerListDialsAtMost {
 			break
 		}
-		other = strings.TrimSpace(strings.ReplaceAll(other, "\r", ""))
-		if !looksLikePeerAddress(other) || greeted[other] || strings.HasPrefix(other, "127.0.0.1") || isOwnGossipAddress(other) {
+		// Only an address at the network's own port is greeted, and each is
+		// written one way (see listedPeerAddress).
+		other, wellFormed := listedPeerAddress(entry)
+		if !wellFormed || greeted[other] || strings.HasPrefix(other, "127.0.0.1") || isOwnGossipAddress(other) {
 			continue
 		}
 		PeerMapMutex.RLock()

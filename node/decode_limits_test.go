@@ -235,7 +235,10 @@ func TestTheChainProbeKeepsOnlyWhatItNeeds(t *testing.T) {
 }
 
 // A node asked for its peers could answer with thousands of addresses, and
-// this one would greet them all, every fifteen seconds. Now a few at most.
+// this one would greet them all, every fifteen seconds. Now a few at most,
+// each at the network's own port and each machine once: an entry at another
+// port, a name that is not a seed's, and a second way of writing an address
+// already greeted are passed over (outside review, round 12, finding 6).
 func TestAPeerListIsGreetedAFewAtATime(t *testing.T) {
 	onNetwork(t, "devnet")
 	PeerMapMutex.Lock()
@@ -248,35 +251,51 @@ func TestAPeerListIsGreetedAFewAtATime(t *testing.T) {
 		PeerMapMutex.Unlock()
 	})
 
-	// Every greeting arrives here, whichever spelling of the name it used.
-	greeter, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Skip(err)
-	}
-	defer greeter.Close()
-	var greetings atomic.Int32
-	go func() {
+	var greetings, strays atomic.Int32
+	count := func(listener net.Listener, into *atomic.Int32) {
 		for {
-			conn, err := greeter.Accept()
+			conn, err := listener.Accept()
 			if err != nil {
 				return
 			}
-			greetings.Add(1)
+			into.Add(1)
 			conn.Close()
 		}
-	}()
-	port := greeter.Addr().(*net.TCPAddr).Port
-
-	// "localhost" spelled in 300 ways: 300 different addresses for one place.
-	var listed []string
-	for mask := 0; len(listed) < 300; mask++ {
-		name := []byte("localhost")
-		for i := range name {
-			if mask&(1<<i) != 0 {
-				name[i] -= 'a' - 'A'
-			}
+	}
+	// Twenty nodes that can be greeted, each on an address of its own on this
+	// machine and all on one port, which is the network's for this test.
+	first, err := net.Listen("tcp", "127.0.1.2:0")
+	if err != nil {
+		t.Skip(err)
+	}
+	defer first.Close()
+	go count(first, &greetings)
+	port := first.Addr().(*net.TCPAddr).Port
+	Params.GossipPort = port
+	for last := 3; last <= 21; last++ {
+		listener, err := net.Listen("tcp", fmt.Sprintf("127.0.1.%d:%d", last, port))
+		if err != nil {
+			t.Skip(err)
 		}
-		listed = append(listed, fmt.Sprintf("%s:%d", name, port))
+		defer listener.Close()
+		go count(listener, &greetings)
+	}
+	// And a place nothing should arrive at: the first address at another port.
+	stray, err := net.Listen("tcp", "127.0.1.2:0")
+	if err != nil {
+		t.Skip(err)
+	}
+	defer stray.Close()
+	go count(stray, &strays)
+
+	listed := []string{
+		stray.Addr().String(),             // not the network's port
+		fmt.Sprintf("localhost:%d", port), // a name that is not a seed's
+		fmt.Sprintf("127.0.1.2:%d", port),
+		fmt.Sprintf("[::ffff:127.0.1.2]:%d", port), // the address before, written another way
+	}
+	for n := 1; len(listed) < 300; n++ {
+		listed = append(listed, fmt.Sprintf("127.0.%d.%d:%d", 1+n/200, 2+n%200, port))
 	}
 	list, _ := json.Marshal(listed)
 
@@ -298,8 +317,11 @@ func TestAPeerListIsGreetedAFewAtATime(t *testing.T) {
 
 	askForPeers(asked.Addr().String())
 	time.Sleep(3 * time.Second) // the greetings are sent in the background
-	if got := greetings.Load(); got == 0 || got > peerListDialsAtMost {
-		t.Errorf("a list of %d addresses led to %d greetings, want 1 to %d", len(listed), got, peerListDialsAtMost)
+	if got := greetings.Load(); got != peerListDialsAtMost {
+		t.Errorf("a list of %d addresses led to %d greetings, want %d: the first that many machines, once each", len(listed), got, peerListDialsAtMost)
+	}
+	if got := strays.Load(); got != 0 {
+		t.Errorf("an entry at a port that is not the network's was greeted %d time(s)", got)
 	}
 }
 

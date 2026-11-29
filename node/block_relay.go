@@ -5,6 +5,7 @@ import (
 	"log"
 	"net"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -74,6 +75,10 @@ var blockRelay = struct {
 	announces   map[net.Conn]bool   // connections whose other end understands announcements
 	identities  map[net.Conn]string // connections -> the name the node at the other end gave itself
 	fetching    map[string]*blockFetch
+	// How many blocks are waiting for each parent to come, and how many in
+	// all (see placeAfterItsParent).
+	kept      map[string]int
+	keptInAll int
 }{
 	recent:     make(map[string]string),
 	uplinks:    make(map[net.Conn]string),
@@ -151,6 +156,7 @@ func forgetRelayConnection(conn net.Conn) {
 	delete(blockRelay.announces, conn)
 	delete(blockRelay.identities, conn)
 	blockRelay.Unlock()
+	forgetWireConnection(conn)
 }
 
 // noteConnectionAnnounces records that the other end of a connection said
@@ -222,7 +228,10 @@ func sendOverOpenConnections(payload, announcement string) map[string]bool {
 
 	for i, connection := range connections {
 		if messages[i] != "" {
-			go writeFrame(connection.conn, messages[i])
+			// Counted with the other sends left to finish by themselves, so
+			// that a test can wait for it before it puts the settings back.
+			conn, message := connection.conn, messages[i]
+			inBackground(func() { writeFrame(conn, message) })
 		}
 	}
 	return reached
@@ -268,13 +277,13 @@ func handleBlockAnnouncement(conn net.Conn, from, body string) {
 // be placed, and nobody could fetch what was missing.
 //
 // It asks only for a parent above this node's own newest block and within
-// missingParentReach of it, which is as far back as the sender hands blocks
-// over. A block from another branch, or from further ahead, is left to the
-// comparison of chains. The same limits hold as for any announced block (see
-// followAnnouncedBlock).
+// missingParentWalk of it. A block from another branch, or from further
+// ahead, is left to the comparison of chains, which can ask the sender for
+// its blocks down the same connection (see chain_ask.go). The same limits
+// hold as for any announced block (see followAnnouncedBlock).
 func askForMissingParent(conn net.Conn, from string, block Block) {
 	height, _ := latestTipID()
-	if block.Index < height+2 || block.Index > height+1+missingParentReach || !isLowerHex(block.PrevHash, 64) {
+	if block.Index < height+2 || block.Index > height+1+missingParentWalk || !isLowerHex(block.PrevHash, 64) {
 		return
 	}
 	followAnnouncedBlock(conn, from, blockAnnouncement{Height: block.Index - 1, Hash: block.PrevHash})
@@ -508,22 +517,67 @@ func placeAfterItsParent(block Block) bool {
 	if !pending || time.Now().After(until) || parentIsHeld() {
 		return false
 	}
-	go func() {
+	// Only so many blocks are kept waiting: two for one parent, which is a
+	// block and its rival, and a fixed number in all. A block that is kept is
+	// held in memory after the room its message took has been given back,
+	// and a stranger could send any number of them, each naming the same
+	// parent that never came (outside review, round 12, finding 2). One that
+	// finds no place is dealt with at once, like any block without its parent.
+	blockRelay.Lock()
+	if blockRelay.kept == nil {
+		blockRelay.kept = make(map[string]int)
+	}
+	if blockRelay.kept[block.PrevHash] >= childrenKeptPerParent || blockRelay.keptInAll >= childrenKeptInAll {
+		blockRelay.Unlock()
+		return false
+	}
+	blockRelay.kept[block.PrevHash]++
+	blockRelay.keptInAll++
+	blockRelay.Unlock()
+	// Counted with the other work left to finish by itself, so that a test
+	// can wait for it before it puts the chain away.
+	inBackground(func() {
 		for time.Now().Before(until) && !parentIsHeld() {
 			time.Sleep(25 * time.Millisecond)
 		}
+		blockRelay.Lock()
+		if blockRelay.kept[block.PrevHash] > 1 {
+			blockRelay.kept[block.PrevHash]--
+		} else {
+			delete(blockRelay.kept, block.PrevHash)
+		}
+		if blockRelay.keptInAll > 0 {
+			blockRelay.keptInAll--
+		}
+		blockRelay.Unlock()
 		placeWireBlock(block)
-	}()
+	})
 	return true
 }
 
-// missingParentReach is how far above its own newest block a node will mend a
-// gap by asking for parents one at a time (askForMissingParent), and how far
-// back in its own chain a node hands a block over when asked for it by its
-// identifier (handleBlockRequest). It is the number of its own blocks a node
-// may be asked to replace. Anything further is fetched the ordinary way, when
-// a node catches up.
+// missingParentReach is how far back in its own chain a node hands a block
+// over when asked for it by its identifier (handleBlockRequest). It is the
+// number of its own blocks a node may be asked to replace.
 const missingParentReach = 100
+
+// missingParentWalk is how far above its own newest block a node mends a gap
+// by asking for parents one at a time (askForMissingParent). It is kept
+// short. Each parent is one message there and one back, and both ends hold
+// every address to an allowance of messages: on a fast line a walk of more
+// than fifty blocks ran through the allowance, the next parent was dropped
+// unread, and the gap was never closed (outside review, round 12, finding
+// 3). A longer gap is closed the way a node catches up, in whole batches
+// (see chain_ask.go).
+const missingParentWalk = 16
+
+const (
+	// childrenKeptPerParent is how many blocks are kept waiting for one
+	// parent to come (see placeAfterItsParent).
+	childrenKeptPerParent = 2
+	// childrenKeptInAll is how many are kept waiting at once, whatever
+	// their parents. Each is at most one block of the largest size.
+	childrenKeptInAll = 64
+)
 
 // handleBlockRequest answers "send me block H" with the block, if it is one
 // of those this node passed on lately, or one of the newest blocks of its own
@@ -542,15 +596,36 @@ func handleBlockRequest(conn net.Conn, body string) {
 		writeFrame(conn, payload)
 		return
 	}
-	height, _ := latestTipID()
-	if wanted.Height < 1 || wanted.Height > height || wanted.Height < height-missingParentReach {
+	// Not while this node is changing its own chain. What it holds at that
+	// moment is half one chain and half another, and a block of a branch it
+	// is about to give up again was handed over as one of its own (outside
+	// review, round 12, finding 11). The chain is held still for the read.
+	if atomic.LoadInt32(&IsSyncingActive) == 1 {
 		return
 	}
-	block := GetBlockByHeightFromDB(wanted.Height)
-	if block.Hash != wanted.Hash {
+	var block Block
+	StateMutex.RLock()
+	height, _ := latestTipID()
+	if atomic.LoadInt32(&IsSyncingActive) == 0 && wanted.Height >= 1 && wanted.Height <= height && wanted.Height >= height-missingParentReach {
+		block = GetBlockByHeightFromDB(wanted.Height)
+	}
+	StateMutex.RUnlock()
+	if block.Hash == "" || block.Hash != wanted.Hash {
 		return
 	}
 	if encoded, err := json.Marshal(block); err == nil {
 		writeFrame(conn, "BLOCK_BROADCAST:"+string(encoded))
+	}
+}
+
+// announceTipDown tells the other end of a connection which block this node
+// has on top.
+func announceTipDown(conn net.Conn) {
+	height, hash := latestTipID()
+	if height <= 0 || !isLowerHex(hash, 64) {
+		return
+	}
+	if short, err := json.Marshal(blockAnnouncement{Height: height, Hash: hash}); err == nil {
+		writeFrame(conn, "BLOCK_ANNOUNCE:"+string(short))
 	}
 }

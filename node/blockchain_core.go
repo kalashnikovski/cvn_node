@@ -303,6 +303,10 @@ func runChainLagWatchdog() {
 		}
 		gateways := reachableSeedSyncURLs()
 		gateways = append(gateways, cachedPeerHTTPGateways(gateways)...)
+		// And the nodes that cannot be called but can be asked down a
+		// connection that is open (see chain_ask.go): a private miner that is
+		// ahead of this node is noticed here too.
+		gateways = append(gateways, wireSources()...)
 		StateMutex.RLock()
 		localHeight := GetLatestBlockInternal().Index
 		StateMutex.RUnlock()

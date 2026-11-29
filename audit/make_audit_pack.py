@@ -113,6 +113,7 @@ PROGRAM = [
     "node/relay_uplink.go",
     "node/decode_limits.go",
     "node/block_relay.go",
+    "node/chain_ask.go",
     "node/peer_cache.go",
     "node/private_node.go",
     "node/own_address.go",

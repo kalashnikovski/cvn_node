@@ -242,6 +242,11 @@ func TotalChainWork() *big.Int {
 // when the node runs older software that does not report it; height is 0 when
 // the node did not answer.
 func peerChainStatus(gateway string) (height int64, work *big.Int) {
+	if isWireSource(gateway) {
+		// A node that cannot be called is asked down the connection it opened
+		// (see chain_ask.go).
+		return wireChainStatus(gateway)
+	}
 	client := &http.Client{Timeout: 2 * time.Second}
 	base := strings.TrimSuffix(gateway, "/")
 	// The small answer first; nodes that predate it are asked the old way,
@@ -273,6 +278,13 @@ func peerChainStatus(gateway string) (height int64, work *big.Int) {
 		if decodeErr != nil {
 			return 0, nil
 		}
+		// An answer from a seed, or from a node this node's owner named, is
+		// word that the nodes a private node keeps to are there. (Only answers
+		// to a hello used to count. A node named with --connect is asked for
+		// blocks and never said hello to, so on a network with no seeds it
+		// was never heard to answer, and after a minute and a half the
+		// private node called anyone: review of the round 12 mends.)
+		noteAnswerFrom(gateway)
 		height = data.Height
 		if text := data.TotalWork; len(text) > 0 && len(text) <= 80 {
 			if parsed, valid := new(big.Int).SetString(text, 10); valid && parsed.Sign() > 0 {

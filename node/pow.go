@@ -392,6 +392,14 @@ func warmNextVerifyKey() bool {
 			return false
 		}
 	}
+	// One at a time. Only one part of the program prepares the next key, and
+	// it waits for each engine before it thinks of another; were two ever
+	// made at once here, with a third key asked for in the same second, the
+	// node would hold three (outside review, round 12, finding 10).
+	if rxVerifier.building > 0 {
+		rxVerifier.Unlock()
+		return false
+	}
 	// The oldest engine goes first, and the one about to be made is counted
 	// while it is made, so that a third key asked for in that second cannot
 	// bring the node to three either.
@@ -400,10 +408,22 @@ func warmNextVerifyKey() bool {
 	rxVerifier.Unlock()
 
 	// Built without holding the lock, so blocks go on being checked meanwhile.
+	// Should the making fail in a way that is caught further up, the count
+	// is still put back: left at one, it would have this node let an engine
+	// go before every one it made, for as long as it ran.
+	counted := true
+	defer func() {
+		if counted {
+			rxVerifier.Lock()
+			rxVerifier.building--
+			rxVerifier.Unlock()
+		}
+	}()
 	created, err := newRxLight(key)
 	rxVerifier.Lock()
 	defer rxVerifier.Unlock()
 	rxVerifier.building--
+	counted = false
 	if err != nil {
 		return false
 	}

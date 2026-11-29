@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"math/big"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"go.etcd.io/bbolt"
 )
@@ -43,6 +45,14 @@ func startTestChain(t *testing.T, network string, prepare ...func()) {
 	InitBoltEngine()
 	setInitialDownload(0, 0, false)
 	t.Cleanup(func() {
+		// A pass that compares chains may still be running, started by a
+		// block the test sent. It reads the chain and the settings put back
+		// below, so it finishes first. (Several tests used to end with one
+		// still running, and the next test then changed the settings under
+		// it: the race detector said so only when the machine was busy.)
+		for waited := 0; atomic.LoadInt32(&syncPassRunning) == 1 && waited < 1500; waited++ {
+			time.Sleep(10 * time.Millisecond)
+		}
 		// Blocks stored by the test were handed to goroutines to pass on.
 		// They read the settings put back below, so they finish first.
 		backgroundWork.Wait()

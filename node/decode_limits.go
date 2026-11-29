@@ -5,7 +5,8 @@ import (
 	"errors"
 	"io"
 	"net"
-	"strconv"
+	"net/netip"
+	"strings"
 )
 
 // DECODING WHAT STRANGERS SEND
@@ -215,13 +216,31 @@ func decodePeerList(data []byte) ([]string, error) {
 	return listed, nil
 }
 
-// looksLikePeerAddress reports whether text is a host and a port number, the
-// only form a peer address takes.
-func looksLikePeerAddress(text string) bool {
+// listedPeerAddress reads one entry of a list of nodes that another node
+// sent. It gives the address written the one way this node writes it, and
+// whether the entry is one to act on.
+//
+// A node listens for other nodes on the network's own port, so an entry
+// with any other port is not a node's. Any port used to pass, and a node
+// that answered a hello with a list of other people's machines and ports had
+// every node that asked it call those. And one machine can be written many
+// ways (203.0.113.9, ::ffff:203.0.113.9, 0:0:0:0:0:ffff:203.0.113.9), each
+// of which used to count as another node on the lists (outside review,
+// round 12, finding 6). A name in place of a number is taken only when it
+// is a seed's, as the seeds are written in this program.
+func listedPeerAddress(text string) (string, bool) {
+	text = strings.TrimSpace(strings.ReplaceAll(text, "\r", ""))
 	host, port, err := net.SplitHostPort(text)
-	if err != nil || host == "" || len(text) > 255 {
-		return false
+	if err != nil || host == "" || len(text) > 255 || port != Params.gossipPortText() {
+		return "", false
 	}
-	number, err := strconv.Atoi(port)
-	return err == nil && number > 0 && number < 65536
+	ip, err := netip.ParseAddr(host)
+	if err != nil {
+		return text, isSeedHost(host)
+	}
+	ip = ip.Unmap()
+	if ip.Zone() != "" || ip.IsUnspecified() || ip.IsMulticast() {
+		return "", false
+	}
+	return Params.gossipAddress(ip.String()), true
 }

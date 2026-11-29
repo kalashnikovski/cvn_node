@@ -42,6 +42,18 @@ func VerifyIncomingWireBlock(b Block) bool {
 	if b.Index <= 0 {
 		return false // the genesis block is never taken from the network
 	}
+	// The shape and the size first. Both are read off the block itself, cost
+	// next to nothing, and are the first things the full check refuses a
+	// block for. Without them a block several times the size limit, padded
+	// in a field only the first block may use, passed here, and a node could
+	// be made to hold many of them at once (outside review, round 12,
+	// finding 2).
+	if checkBlockFormat(b) != nil {
+		return false
+	}
+	if Params.MaxBlockBytes > 0 && blockSizeBytes(b) > Params.MaxBlockBytes {
+		return false
+	}
 	// Cheap pre-check only: the hash must carry the work the block claims.
 	// Whether the claimed difficulty is the right one needs the parent and
 	// is decided in ValidateBlockSignatures.
@@ -101,6 +113,7 @@ func banPeer(ip, reason string) {
 	if ip == "" {
 		return
 	}
+	ip = limitKey(ip)
 	BlacklistMutex.Lock()
 	MaliciousIPBlacklist[ip] = time.Now().Add(peerBanDuration)
 	BlacklistMutex.Unlock()
@@ -109,6 +122,7 @@ func banPeer(ip, reason string) {
 
 // peerIsBanned reports whether a peer is currently refused.
 func peerIsBanned(ip string) bool {
+	ip = limitKey(ip)
 	BlacklistMutex.Lock()
 	defer BlacklistMutex.Unlock()
 	until, banned := MaliciousIPBlacklist[ip]

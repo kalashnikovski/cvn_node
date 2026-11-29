@@ -105,7 +105,7 @@ func TestAPrivateNodeSaysSoInItsHelloAndItsList(t *testing.T) {
 	if !listAsksNotToBeListed(list) || !reflect.DeepEqual(list[1:], seeds) {
 		t.Errorf("a private node answers a hello with %v; want the mark and the seeds only", list)
 	}
-	if looksLikePeerAddress(list[0]) {
+	if _, taken := listedPeerAddress(list[0]); taken {
 		t.Errorf("the mark %q reads as an address; an older node would try to call it", list[0])
 	}
 	if !strings.Contains(privacyLine(), "private") || !strings.Contains(privacyLine(), "--public") {
@@ -205,11 +205,14 @@ func sayHello(t *testing.T, address, hello string) []string {
 	return listed
 }
 
-// A node keeps no note of a node whose hello asks not to be listed, even one
-// it knew and passed on before, and names it to nobody. A node whose hello
-// is the plain one is noted, but is not passed on until it has answered a
-// call; and a program on this same machine is never called.
-func TestAHelloFromAPrivateNodeLeavesNoNoteOfIt(t *testing.T) {
+// A node makes no note of a node whose hello asks not to be listed, and names
+// it to nobody. What it already knew of that address it keeps: two nodes can
+// share one address, a public node and a private miner in one house, and the
+// miner's hello used to take the public node off the list for ten minutes at
+// a time (outside review, round 12, finding 7). A node whose hello is the
+// plain one is noted, but is not passed on until it has answered a call; and
+// a program on this same machine is never called.
+func TestAHelloFromAPrivateNodeMakesNoNoteOfIt(t *testing.T) {
 	startTestChain(t, "devnet")
 	savedSeeds := Params.SeedHosts
 	Params.SeedHosts = []string{"203.0.113.5"}
@@ -223,34 +226,37 @@ func TestAHelloFromAPrivateNodeLeavesNoNoteOfIt(t *testing.T) {
 	// The node at the other end of a hello is known by where it came from, at
 	// the network's port.
 	caller := Params.gossipAddress("127.0.0.1")
+	heardOf := func() bool {
+		PeerMapMutex.RLock()
+		defer PeerMapMutex.RUnlock()
+		_, kept := ActivePeerMap[caller]
+		return kept
+	}
 
-	// It was known, and passed on.
+	// Nothing is known of the address, and nothing is noted.
+	list := sayHello(t, server, peerPingText+peerPingPrivateMark)
+	if contains(list, caller) || heardOf() || peerHasAnswered(caller) {
+		t.Errorf("after a hello that asked not to be listed: named in the answer %v, heard from %v, answered %v; want none of the three",
+			contains(list, caller), heardOf(), peerHasAnswered(caller))
+	}
+
+	// A public node at the same address is known, and passed on. The private
+	// node's hello leaves that as it is.
 	heardFrom(caller)
 	notePeerAnswered(caller)
-	if list := peersToPassOn(); !contains(list, caller) {
-		t.Fatalf("set-up: the node does not pass %s on: %v", caller, list)
+	sayHello(t, server, peerPingText+peerPingPrivateMark)
+	if !heardOf() || !peerHasAnswered(caller) || !contains(peersToPassOn(), caller) {
+		t.Errorf("a hello that asked not to be listed struck out the public node at the same address (heard from %v, answered %v, passed on %v)",
+			heardOf(), peerHasAnswered(caller), contains(peersToPassOn(), caller))
 	}
-
-	list := sayHello(t, server, peerPingText+peerPingPrivateMark)
-	if contains(list, caller) {
-		t.Errorf("a node that asked not to be listed was named in the answer to its own hello: %v", list)
-	}
-	PeerMapMutex.RLock()
-	_, kept := ActivePeerMap[caller]
-	PeerMapMutex.RUnlock()
-	if kept || peerHasAnswered(caller) {
-		t.Errorf("after a hello that asked not to be listed the node still keeps a note of %s (heard from %v, answered %v)", caller, kept, peerHasAnswered(caller))
-	}
-	if list = peersToPassOn(); contains(list, caller) {
-		t.Errorf("it is still passed on: %v", list)
-	}
+	PeerMapMutex.Lock()
+	delete(ActivePeerMap, caller)
+	PeerMapMutex.Unlock()
+	forgetPeerAnswered(caller)
 
 	// The plain hello: noted, not passed on, and not called on this machine.
 	list = sayHello(t, server, peerPingText)
-	PeerMapMutex.RLock()
-	_, kept = ActivePeerMap[caller]
-	PeerMapMutex.RUnlock()
-	if !kept {
+	if !heardOf() {
 		t.Error("a node that said the plain hello was not noted as heard from")
 	}
 	if contains(list, caller) || contains(peersToPassOn(), caller) {
@@ -387,8 +393,10 @@ func TestANodeThatAnswersACallIsNotedUnlessItIsPrivate(t *testing.T) {
 // A private node opens connections to the seeds and to the nodes its owner
 // named, and to no other: a node it connects to learns its address. When no
 // seed has answered for a minute and a half it may call the others too, until one
-// answers again. A public node, and a node on a network with no seeds, may
-// call anyone.
+// answers again. A seed's machine at a port that is not the network's is not
+// the seed. A public node may call anyone, and so may a private node on a
+// network with no seeds whose owner named no node; where its owner did name
+// one, it keeps to that.
 func TestAPrivateNodeCallsTheSeedsAndNoOtherNodeUntilTheSeedsGoQuiet(t *testing.T) {
 	startTestChain(t, "devnet")
 	t.Chdir(t.TempDir()) // no settings file of this machine's is read
@@ -471,9 +479,29 @@ func TestAPrivateNodeCallsTheSeedsAndNoOtherNodeUntilTheSeedsGoQuiet(t *testing.
 	if got := cachedPeerHTTPGateways(nil); len(got) != 1 {
 		t.Errorf("a public node's remembered nodes to ask are %v; want the one it remembers", got)
 	}
+	// A seed's machine, or a named node's, at a port that is not the network's
+	// is somebody else (outside review, round 12, finding 6).
 	setNodePrivate(true)
-	Params.SeedHosts = nil
+	noteAnswerFrom(seed)
+	if mayCall("203.0.113.5:22") || mayCall("198.51.100.20:8443") {
+		t.Error("a private node may call a seed's machine, or a named node's, at a port that is not the network's")
+	}
+	// On a network with no seeds it keeps to the nodes its owner named, while
+	// one of them answers (outside review, round 12, finding 5).
+	Params.SeedHosts, Params.ExtraSyncURLs = nil, nil
+	noteAnswerFrom(named)
+	if !mayCall(named) || mayCall(other) {
+		t.Errorf("on a network with no seeds, with a node its owner named: may call that node %v, may call another %v; want true and false", mayCall(named), mayCall(other))
+	}
+	if !strings.Contains(privacyLine(), "any node its owner named") {
+		t.Errorf("it says of itself: %s", privacyLine())
+	}
+	// With no seeds and nobody named there is nobody to keep to.
+	operatorSyncSources = nil
 	if !mayCall(other) {
-		t.Error("on a network with no seeds a private node may call nobody")
+		t.Error("on a network with no seeds and no node named, a private node may call nobody")
+	}
+	if !strings.Contains(privacyLine(), "whichever nodes it knows of") {
+		t.Errorf("it says of itself: %s", privacyLine())
 	}
 }

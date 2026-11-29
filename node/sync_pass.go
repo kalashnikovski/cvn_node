@@ -165,6 +165,11 @@ func fetchBlockBatch(source string, start int64) []Block {
 // source answered at all, so that "no blocks from there on" can be told from
 // "no answer".
 func fetchBlockBatchChecked(source string, start int64) (batch []Block, answered bool) {
+	if isWireSource(source) {
+		// A node that cannot be called is asked down the connection it opened
+		// (see chain_ask.go).
+		return wireBlockBatch(source, start)
+	}
 	client := &http.Client{Timeout: syncBatchTimeout}
 	resp, err := client.Get(fmt.Sprintf("%s/blocks/batch?start=%d", strings.TrimSuffix(source, "/"), start))
 	if err != nil {
@@ -191,6 +196,9 @@ func fetchBlockBatchChecked(source string, start int64) (batch []Block, answered
 // Nodes that predate the small request for this are asked for the block
 // itself.
 func fetchBlockHash(source string, height int64) (string, bool) {
+	if isWireSource(source) {
+		return wireBlockHash(source, height)
+	}
 	client := &http.Client{Timeout: syncProbeTimeout}
 	resp, err := client.Get(fmt.Sprintf("%s/blockhash?height=%d", strings.TrimSuffix(source, "/"), height))
 	if err == nil {
@@ -352,10 +360,14 @@ func forgetSyncDelivery(source string) {
 //  1. the seeds, which are named in the software;
 //  2. nodes that have delivered a better chain before, and nodes this one
 //     has reached in earlier runs;
-//  3. nodes that have merely connected to this one.
+//  3. nodes that have merely connected to this one;
+//  4. nodes that cannot be called, but sent a block this node did not hold
+//     and can be asked down a connection that is open (see chain_ask.go).
+//     A private miner is one of these.
 //
-// Anyone can be in the third tier by connecting, and what a node says about
-// its own chain costs it nothing to say. So a node from a later tier is only
+// Anyone can be in the third tier by connecting, or in the fourth by sending
+// a block, and what a node says about its own chain costs it nothing to say.
+// So a node from a later tier is only
 // asked when no node in an earlier tier claims a better chain. Otherwise a
 // few strangers, each claiming enormous work, could take turns being asked
 // and keep this node from ever asking a seed.
@@ -369,20 +381,53 @@ func syncSourceTiers() [][]string {
 	}
 	proven := append(provenSyncSources(seeds), cachedPeerHTTPGateways(seeds)...)
 
-	var strangers []string
+	// Of the nodes that have merely connected, those that answered a call
+	// from this node come first, and only so many are asked in one pass.
+	// Each one asked that is not there costs two seconds, and anyone can put
+	// two hundred addresses on the list by saying hello from each. A pass
+	// then spent its whole time on them and never reached a node that had
+	// the blocks (review of the round 12 mends).
+	var heardLately []string
 	PeerMapMutex.RLock()
 	for address, lastSeen := range ActivePeerMap {
 		if time.Since(lastSeen) <= 30*time.Second {
-			if host, _, err := net.SplitHostPort(address); err == nil {
-				strangers = append(strangers, Params.syncURL(host))
-			}
+			heardLately = append(heardLately, address)
 		}
 	}
 	PeerMapMutex.RUnlock()
+	var strangers, unproven []string
+	for _, address := range heardLately {
+		host, _, err := net.SplitHostPort(address)
+		if err != nil {
+			continue
+		}
+		if peerHasAnswered(address) {
+			strangers = append(strangers, Params.syncURL(host))
+		} else {
+			unproven = append(unproven, Params.syncURL(host))
+		}
+	}
+	strangers = append(strangers, unproven...)
+	if len(strangers) > strangersAskedPerPass {
+		strangers = strangers[:strangersAskedPerPass]
+	}
 	// A private node downloads from the seeds and the nodes its owner named:
 	// a node it downloads from sees its address (see private_node.go).
-	return [][]string{seeds, onlyThoseThisNodeMayCall(proven), onlyThoseThisNodeMayCall(strangers)}
+	tiers := [][]string{seeds, onlyThoseThisNodeMayCall(proven), onlyThoseThisNodeMayCall(strangers)}
+	// The nodes of the fourth kind are not called at all. Each is asked down
+	// a connection that is open already, so asking shows this node's address
+	// to nobody new. Each stands by itself, in the order of whose turn it is
+	// (see wireSources): the first that claims a better chain is taken, not
+	// the one that claims the most.
+	for _, source := range wireSources() {
+		tiers = append(tiers, []string{source})
+	}
+	return tiers
 }
+
+// strangersAskedPerPass is how many nodes that have merely connected are
+// asked for their height in one pass.
+const strangersAskedPerPass = 16
 
 // operatorSyncSources are nodes the operator named with --connect. They are
 // asked alongside the seeds.
@@ -566,7 +611,8 @@ func settleInitialDownload() {
 
 // nodesThatAreNotSeeds lists the nodes this one knows of, other than the
 // seeds: those the operator named, those that have delivered blocks, those
-// remembered from earlier runs, and those connected now.
+// remembered from earlier runs, those connected now, and those that cannot be
+// called but can be asked down a connection that is open (chain_ask.go).
 func nodesThatAreNotSeeds() []string {
 	isSeed := make(map[string]bool)
 	for _, endpoint := range append(seedSyncURLs(), Params.ExtraSyncURLs...) {
@@ -839,7 +885,6 @@ func TriggerActiveReSyncPass() {
 	// Whatever this pass pauses, this pass resumes.
 	defer atomic.StoreInt32(&IsSyncingActive, 0)
 	defer releaseProofHelp()
-	deadline := time.Now().Add(syncPassLimit)
 
 	startTip := GetLatestBlockInternal()
 	startWork, startWorkErr := chainWorkThroughChecked(atomic.LoadInt64(&localHeightState))
@@ -856,6 +901,13 @@ func TriggerActiveReSyncPass() {
 	}
 	log.Printf("🔎 [SYNC] Comparing our chain with %s, which reports block #%d.\n", source, claimedHeight)
 	atomic.StoreInt64(&networkHeightHeard, claimedHeight)
+	// A node asked down its own connection has now had its turn.
+	noteWireSourceChosen(source)
+	// The time a pass may take is counted from here, once a source is chosen.
+	// It used to be counted from before the sources were asked, and asking
+	// many that are not there could use it all up: the source chosen at last
+	// was then asked for no blocks and set aside for not delivering.
+	deadline := time.Now().Add(syncPassLimit)
 
 	// A source that claimed a better chain owes us one. If the pass ends
 	// with our chain no better and the fault was not ours, it is set aside.
@@ -873,6 +925,10 @@ func TriggerActiveReSyncPass() {
 			delete(syncExcused.at, source)
 			syncExcused.Unlock()
 		case blameless:
+		case wireSourceGaveNoAnswer(source):
+			// It was busy, or an answer was lost. That says nothing about its
+			// chain, and it is not set aside; it has had its turn.
+			log.Printf("🔌 [SYNC] %s did not answer every question put down its connection. It is asked again when its turn comes.\n", source)
 		case noBlocksCame && excuseSyncSourceOnce(source):
 			log.Printf("🔌 [SYNC] %s reported block #%d and sent no blocks from #%d on. It may be changing its own chain. Asking again shortly; if it does this again it is set aside.\n", source, claimedHeight, noBlocksFrom)
 			atomic.StoreInt32(&blockMissedDuringPass, 1)
