@@ -216,3 +216,49 @@ func TestANodeHandsOverABlockOfItsOwnChainWhenAskedByItsIdentifier(t *testing.T)
 		}
 	}
 }
+
+// When the table of announced blocks is full of blocks that have come, a new
+// block is still asked for: one that came gives up its place. (Blocks that
+// came do not count against the address that announced them, so without this
+// a full table would have had nobody to take a place from.)
+func TestATableFullOfBlocksThatCameStillTakesANewOne(t *testing.T) {
+	onNetwork(t, "devnet")
+	freshBlockRelay(t)
+	savedEngine := GlobalBoltEngine
+	GlobalBoltEngine = nil // this node holds no blocks
+	t.Cleanup(func() { GlobalBoltEngine = savedEngine })
+	near, far := connectedPair(t)
+	asked := requestsOn(far)
+	hashOf := func(i int) string { return fmt.Sprintf("%064x", i+1) }
+	announce := func(i int, from string) {
+		body, _ := json.Marshal(blockAnnouncement{Height: 5, Hash: hashOf(i)})
+		handleBlockAnnouncement(near, from, string(body))
+	}
+	tableHolds := func(hash string) (held bool, size int) {
+		blockRelay.Lock()
+		defer blockRelay.Unlock()
+		_, held = blockRelay.fetching[hash]
+		return held, len(blockRelay.fetching)
+	}
+
+	// Every place taken by a block that came, each announced by another address.
+	for i := 0; i < blockFetchesKept; i++ {
+		announce(i, fmt.Sprintf("10.1.%d.%d", i/200, i%200))
+		noteAnnouncedBlockArrived(hashOf(i))
+	}
+	if got, _ := howManyAsked(asked, 500*time.Millisecond); got != blockFetchesKept {
+		t.Fatalf("set-up: %d of %d blocks were asked for", got, blockFetchesKept)
+	}
+	if _, size := tableHolds(hashOf(0)); size != blockFetchesKept {
+		t.Fatalf("set-up: the table holds %d entries, want it full at %d", size, blockFetchesKept)
+	}
+
+	announce(1000, "10.9.9.9")
+	if got, last := howManyAsked(asked, 300*time.Millisecond); got != 1 || last.Hash != hashOf(1000) {
+		t.Errorf("a new block announced to a full table led to %d request(s); want it asked for", got)
+	}
+	held, size := tableHolds(hashOf(1000))
+	if !held || size != blockFetchesKept {
+		t.Errorf("the new block is in the table: %v; the table holds %d entries, want %d", held, size, blockFetchesKept)
+	}
+}

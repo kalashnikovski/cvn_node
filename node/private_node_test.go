@@ -428,8 +428,20 @@ func TestAPrivateNodeCallsTheSeedsAndNoOtherNodeUntilTheSeedsGoQuiet(t *testing.
 		}
 	}
 
+	// Nor from a node it remembers from an earlier day. Once a minute a node
+	// asks a few remembered nodes for their height; a private node that once
+	// turned to a public node must not go on asking it after the seeds are back.
+	rememberReachablePeer(other)
+	t.Cleanup(func() { forgetCachedPeer(other) })
+	if got := cachedPeerHTTPGateways(nil); len(got) != 0 {
+		t.Errorf("a private node would ask a remembered node that is not a seed for its height: %v", got)
+	}
+
 	// The seeds go quiet.
 	atomic.StoreInt64(&lastSeedAnswer, time.Now().Add(-privateFallbackAfter-time.Second).Unix())
+	if got := cachedPeerHTTPGateways(nil); len(got) != 1 || !strings.Contains(got[0], "198.51.100.7") {
+		t.Errorf("with the seeds quiet a private node's remembered nodes to ask are %v; want the one it remembers", got)
+	}
 	if !mayCall(other) {
 		t.Error("with no seed heard from for a minute and a half a private node still may not call another node")
 	}
@@ -455,6 +467,9 @@ func TestAPrivateNodeCallsTheSeedsAndNoOtherNodeUntilTheSeedsGoQuiet(t *testing.
 	}
 	if !found {
 		t.Error("a public node does not count a node heard from lately among its download sources")
+	}
+	if got := cachedPeerHTTPGateways(nil); len(got) != 1 {
+		t.Errorf("a public node's remembered nodes to ask are %v; want the one it remembers", got)
 	}
 	setNodePrivate(true)
 	Params.SeedHosts = nil

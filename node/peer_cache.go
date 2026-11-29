@@ -203,6 +203,13 @@ func cachedPeerHTTPGateways(alreadyListed []string) []string {
 		if err != nil {
 			continue
 		}
+		// A private node asks nothing of a node that is not a seed, over
+		// this port either: whoever it asks sees its address (see
+		// private_node.go). It remembers such nodes for the day the seeds
+		// go quiet, and leaves them alone until then.
+		if !mayCall(address) {
+			continue
+		}
 		duplicate := false
 		for _, existing := range alreadyListed {
 			if strings.Contains(existing, "//"+host+":") {

@@ -321,6 +321,22 @@ func followAnnouncedBlock(conn net.Conn, from string, announced blockAnnouncemen
 		return
 	}
 	if len(blockRelay.fetching) >= blockFetchesKept {
+		// The table is full. A block that has come needs its place no longer
+		// and gives it up first, the one that came longest ago. (Only blocks
+		// that have not come count against an address. Were none of those
+		// that came to give way, a table full of them would leave nobody to
+		// take a place from, and a new block would be passed over.)
+		done := ""
+		for hash, other := range blockRelay.fetching {
+			if !other.arrived.IsZero() && (done == "" || other.arrived.Before(blockRelay.fetching[done].arrived)) {
+				done = hash
+			}
+		}
+		if done != "" {
+			delete(blockRelay.fetching, done)
+		}
+	}
+	if len(blockRelay.fetching) >= blockFetchesKept {
 		// The table is full. Thirty-two addresses, each announcing its eight
 		// blocks that do not exist, used to fill it, and a real block
 		// announced by an honest neighbour was then not asked for (review
