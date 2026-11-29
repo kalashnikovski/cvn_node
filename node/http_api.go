@@ -83,17 +83,17 @@ func syncAPI() *http.ServeMux {
 			return
 		}
 		if r.URL.Path == "/peers" {
+			// The network's seeds, and nothing else. This page used to list
+			// every address this node had heard from, miners at home among
+			// them, to anyone with a browser. Seeds are public already. No
+			// part of the program reads this page.
+			//
+			// It is not a protection against someone who runs a node: a
+			// node that asks another for peers, node to node, is still told
+			// of every address that one has heard from (the PING answer in
+			// gossip_mesh.go). That is how nodes find each other.
 			w.Header().Set("Content-Type", "application/json")
-			PeerMapMutex.RLock()
-			peerList := make([]string, 0)
-			for peerIP := range ActivePeerMap {
-				peerList = append(peerList, peerIP)
-			}
-			PeerMapMutex.RUnlock()
-			if len(peerList) == 0 {
-				peerList = seedGossipAddresses()
-			}
-			json.NewEncoder(w).Encode(peerList)
+			json.NewEncoder(w).Encode(seedGossipAddresses())
 			return
 		}
 
