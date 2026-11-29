@@ -342,7 +342,7 @@ Seed nodes are only where a new node looks first. They have no say over the rule
 
 - To start from nodes you choose, add `--connect HOST` or `--connect HOST,HOST,...` (for example a friend's node, or your own second machine). They are asked alongside the seeds.
 - A node remembers the nodes it has met and uses them when the seeds are silent. A private node does this too, once no seed has answered for a minute and a half.
-- A node will not normally replace more than 100 of its own blocks. For a new node that limit does not apply to anything it has taken on the seeds' word: until some node that is not a seed has shown it holds the same chain, a newcomer follows whichever chain proves the most work, however far back the two part, and stopping and starting the program does not change that. So the seeds alone can never hold a newcomer on a chain of their own.
+- A node will not normally replace more than 100 of its own blocks. For a new node that limit does not apply to anything it has taken on the seeds' word: until some node that is not a seed has shown it holds the same chain, a newcomer follows whichever chain proves the most work, however far back the two part, and stopping and starting the program does not change that. So the seeds alone can never hold a newcomer on a chain of their own. A private node is the one exception, because it asks no node but the seeds: for it the limit applies once two different seeds hold its chain, so that one faulty seed cannot hold it.
 - If a seed tells your miner the network is ahead and then does not deliver the blocks, your miner waits two minutes at most.
 
 ### What the program contacts

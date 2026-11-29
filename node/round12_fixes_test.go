@@ -849,3 +849,63 @@ func TestAnAnswerAboutBlocksFromANamedNodeKeepsAPrivateNodeToIt(t *testing.T) {
 		t.Error("the node its owner named answered a question about its blocks, and the private node still calls other nodes")
 	}
 }
+
+// A private node asks nobody but the seeds, so no node that is not a seed can
+// ever tell it that its chain is the one others hold, and the limit on
+// replacing its own blocks never came to protect it. Now two different seeds
+// holding its chain settle it. One seed does not, a seed that holds another
+// chain does not count, and for a public node nothing changes: it still waits
+// for a node that is not a seed (outside review, round 12, finding 9;
+// Nikola's decision of 30 November 2026).
+func TestTwoSeedsSettleWhatAPrivateNodeDownloaded(t *testing.T) {
+	t.Chdir(t.TempDir())
+	startTestChain(t, "devnet")
+	chain := buildTestChain(t, 12)
+	asAPrivateNode(t, true)
+	t.Cleanup(func() { setInitialDownload(0, 0, false) })
+	open := func() bool {
+		initialDownload.Lock()
+		defer initialDownload.Unlock()
+		return initialDownload.open
+	}
+
+	// One seed holds this node's chain; another machine holds a shorter one.
+	same := newStandInPeer(t, chain)
+	same.asOnlySeed(t)
+	other := newStandInPeer(t, chain[:3])
+	other.alsoServeOn(t, "127.0.0.3", Params.SyncPort)
+	Params.SeedHosts = []string{"127.0.0.1"}
+
+	setInitialDownload(1, 1, true)
+	trySettleInitialDownload()
+	if !open() {
+		t.Fatal("one seed alone settled what a private node downloaded")
+	}
+	Params.SeedHosts = []string{"127.0.0.1", "127.0.0.3"}
+	trySettleInitialDownload()
+	if !open() {
+		t.Fatal("a seed that holds another chain was counted as holding this one")
+	}
+	if depth := countedReorgDepth(12, 1); depth != 0 {
+		t.Errorf("before it is settled, %d blocks count against the limit", depth)
+	}
+
+	// A second seed that holds the same chain.
+	same.alsoServeOn(t, "127.0.0.2", Params.SyncPort)
+	Params.SeedHosts = []string{"127.0.0.1", "127.0.0.3", "127.0.0.2"}
+
+	// A public node still waits for a node that is not a seed.
+	setNodePrivate(false)
+	trySettleInitialDownload()
+	if !open() {
+		t.Fatal("two seeds settled what a public node downloaded; it waits for a node that is not a seed")
+	}
+	setNodePrivate(true)
+	trySettleInitialDownload()
+	if open() {
+		t.Fatal("two different seeds hold the private node's chain, and its download is still not settled")
+	}
+	if depth := countedReorgDepth(20, 1); depth != 8 {
+		t.Errorf("blocks received after it was settled should count: 8 expected, %d counted", depth)
+	}
+}

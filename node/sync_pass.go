@@ -549,6 +549,15 @@ const initialDownloadOtherPasses = 3
 // other than the seeds vouches for, and the limit protects it from then on.
 // Blocks that were in the database before the download are counted always.
 //
+// A private node is the one exception, since 30 November 2026. It asks no
+// node but the seeds and those its owner named, so no node that is not a
+// seed could ever vouch to it, and the limit never came to protect it at
+// all (outside review, round 12, finding 9). It takes everything on the
+// seeds' word in any case, so for it the download is settled once two
+// different seeds hold its chain: one faulty seed cannot then hold it. On a
+// network with one seed a private node's download stays unsettled, as
+// before. Nikola's decision, 30 November 2026.
+//
 // This cannot tell a node run by a stranger from one run by whoever runs the
 // seeds. Nothing in software can. What it ensures is that the seeds alone
 // are never enough to hold a newcomer; the rest is seeds run by more than
@@ -590,7 +599,7 @@ func beginInitialDownload(height int64) {
 }
 
 // settleInitialDownload ends the exemption for blocks received from now on.
-func settleInitialDownload() {
+func settleInitialDownload(vouchedBy string) {
 	tip := GetLatestBlockInternal().Index
 	initialDownload.Lock()
 	wasOpen := initialDownload.open
@@ -605,7 +614,7 @@ func settleInitialDownload() {
 		})
 	}
 	if wasOpen {
-		log.Printf("🤝 [SYNC] A node that is not a seed holds the same chain as this one, up to block #%d.\n", tip)
+		log.Printf("🤝 [SYNC] %s the same chain as this one, up to block #%d.\n", vouchedBy, tip)
 	}
 }
 
@@ -646,7 +655,7 @@ func trySettleInitialDownload() {
 	tip := GetLatestBlockInternal().Index
 	if tip <= from {
 		// Nothing was downloaded: there is nothing taken on a seed's word.
-		settleInitialDownload()
+		settleInitialDownload("Nothing was downloaded, so nobody else need hold")
 		return
 	}
 	height := tip - 2
@@ -659,10 +668,32 @@ func trySettleInitialDownload() {
 	}
 	for _, source := range nodesThatAreNotSeeds() {
 		if theirs, ok := fetchBlockHash(source, height); ok && theirs == ours {
-			settleInitialDownload()
+			settleInitialDownload("A node that is not a seed holds")
 			return
 		}
 	}
+	// A private node asks nobody but the seeds: two different seeds settle it.
+	if nodeIsPrivate() && seedsThatHold(height, ours) >= 2 {
+		settleInitialDownload("Two seeds hold")
+	}
+}
+
+// seedsThatHold counts the seeds, each machine once, that hold a given block
+// at a given height. It stops at two, which is all that is asked of it.
+func seedsThatHold(height int64, hash string) int {
+	agreed := make(map[string]bool)
+	for _, seed := range append(seedSyncURLs(), Params.ExtraSyncURLs...) {
+		host := hostOfAddress(seed)
+		if host == "" || agreed[host] || skipSeedOnThisMachine(seed) {
+			continue
+		}
+		if theirs, ok := fetchBlockHash(seed, height); ok && theirs == hash {
+			if agreed[host] = true; len(agreed) >= 2 {
+				break
+			}
+		}
+	}
+	return len(agreed)
 }
 
 // runDownloadSettler keeps trying until the download is settled.
