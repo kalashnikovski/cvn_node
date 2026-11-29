@@ -224,16 +224,36 @@ type rxLight struct {
 	spare []*randomx.VM
 }
 
+// rxLightsAlive is how many low-memory engines exist at this moment, and
+// rxLightsAtMost the most there have been at once since the program started.
+// Each holds about 256 MB that the Go runtime neither counts nor limits
+// (GOMEMLIMIT does not see it), so how many exist at once is what decides
+// whether a small server stays inside its memory.
+var rxLightsAlive, rxLightsAtMost int64
+
+func noteRxLights(change int64) {
+	alive := atomic.AddInt64(&rxLightsAlive, change)
+	for {
+		most := atomic.LoadInt64(&rxLightsAtMost)
+		if alive <= most || atomic.CompareAndSwapInt64(&rxLightsAtMost, most, alive) {
+			return
+		}
+	}
+}
+
 func newRxLight(key []byte) (*rxLight, error) {
 	flags := randomx.GetFlags()
+	noteRxLights(1) // counted from before its memory is asked for
 	cache, err := randomx.NewCache(flags)
 	if err != nil {
+		noteRxLights(-1)
 		return nil, err
 	}
 	cache.Init(key)
 	vm, err := randomx.NewVM(flags, cache, nil)
 	if err != nil {
 		cache.Close()
+		noteRxLights(-1)
 		return nil, err
 	}
 	return &rxLight{key: string(key), cache: cache, vm: vm}, nil
@@ -246,6 +266,8 @@ func (e *rxLight) close() {
 	}
 	if e.cache != nil {
 		e.cache.Close()
+		e.cache = nil
+		noteRxLights(-1)
 	}
 }
 
@@ -259,6 +281,9 @@ var rxVerifier struct {
 	sync.Mutex
 	engines []*rxLight        // most recently used first; at most two keys
 	results map[string]string // key + blob -> work value, for repeat checks
+	// How many engines are being made at this moment outside the lock (see
+	// warmNextVerifyKey). They count toward the two.
+	building int
 	// The same, for the batch of downloaded blocks being added: worked out
 	// ahead on several cores, and replaced with each batch.
 	prepared map[string]string
@@ -304,6 +329,7 @@ func verifyEngineLocked(key []byte) *rxLight {
 			return candidate
 		}
 	}
+	makeRoomForAnEngineLocked()
 	created, err := newRxLight(key)
 	if err != nil {
 		return nil
@@ -315,6 +341,26 @@ func verifyEngineLocked(key []byte) *rxLight {
 		rxVerifier.engines = rxVerifier.engines[:last]
 	}
 	return created
+}
+
+// makeRoomForAnEngineLocked lets the least recently used engines go until
+// one more can be made without this node holding more than two, counting any
+// that is being made at this moment. rxVerifier must be locked.
+//
+// The room is made before the new engine, not after. Until 29 November 2026
+// it was made after: a node that held two engines made the third and only
+// then let the oldest go, so for a moment it held three, 768 MB, where the
+// project's own seed servers are allowed 800 MB for everything. That is the
+// state of every node from its second daily key change on: it holds the
+// engine for the key in use and the one for the key before, and prepares
+// the next day's. The one let go is for a key that went out of use a day
+// earlier, far beyond any block this node could still be asked to replace.
+func makeRoomForAnEngineLocked() {
+	for len(rxVerifier.engines) > 0 && len(rxVerifier.engines)+rxVerifier.building >= 2 {
+		last := len(rxVerifier.engines) - 1
+		rxVerifier.engines[last].close()
+		rxVerifier.engines = rxVerifier.engines[:last]
+	}
 }
 
 // warmNextVerifyKey prepares the checking engine for the RandomX key that
@@ -346,15 +392,21 @@ func warmNextVerifyKey() bool {
 			return false
 		}
 	}
+	// The oldest engine goes first, and the one about to be made is counted
+	// while it is made, so that a third key asked for in that second cannot
+	// bring the node to three either.
+	makeRoomForAnEngineLocked()
+	rxVerifier.building++
 	rxVerifier.Unlock()
 
 	// Built without holding the lock, so blocks go on being checked meanwhile.
 	created, err := newRxLight(key)
+	rxVerifier.Lock()
+	defer rxVerifier.Unlock()
+	rxVerifier.building--
 	if err != nil {
 		return false
 	}
-	rxVerifier.Lock()
-	defer rxVerifier.Unlock()
 	for _, engine := range rxVerifier.engines {
 		if engine.key == string(key) {
 			created.close()
