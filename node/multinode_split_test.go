@@ -207,7 +207,7 @@ func TestMultiNodeLimitOnReplacingBlocks(t *testing.T) {
 			return true
 		}
 		log := newcomer.log()
-		return strings.Contains(log, fmt.Sprintf("Starting at block #%d.", strayHeight)) &&
+		return strings.Contains(log, fmt.Sprintf("Pass finished at block #%d.", strayHeight)) &&
 			strings.Contains(log, fmt.Sprintf("it proves more work than our %d block(s) there", strayHeight))
 	})
 	// Restarted knowing of the network's seed as well, it leaves that chain
