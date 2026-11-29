@@ -68,6 +68,13 @@ func SetupAutomatedPortMapping() {
 			// Listening on one named address only: there is no router to ask.
 			return
 		}
+		if !nodeAsksItsRouter() {
+			// A private node is not to be reached from outside, so the
+			// router is not asked to open anything (see private_node.go).
+			// What an earlier run asked for lapses by itself within the
+			// hour. The node says which it is when it starts.
+			return
+		}
 		if os.Getenv("CVN_DISABLE_UPNP") != "" {
 			announceNetworkStatus("📡 [NAT] Automatic port mapping disabled (CVN_DISABLE_UPNP). Blocks still arrive through the outbound relay.")
 			return

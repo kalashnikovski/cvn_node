@@ -379,7 +379,9 @@ func syncSourceTiers() [][]string {
 		}
 	}
 	PeerMapMutex.RUnlock()
-	return [][]string{seeds, proven, strangers}
+	// A private node downloads from the seeds and the nodes its owner named:
+	// a node it downloads from sees its address (see private_node.go).
+	return [][]string{seeds, onlyThoseThisNodeMayCall(proven), onlyThoseThisNodeMayCall(strangers)}
 }
 
 // operatorSyncSources are nodes the operator named with --connect. They are

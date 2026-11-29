@@ -136,6 +136,13 @@ func runRelayUplinkManager() {
 			if address == "" || relaySelfAddresses[address] || relayUplinks[address] != nil {
 				continue
 			}
+			// A private node opens connections to the seeds only (see
+			// private_node.go). A node it may not call is passed over here,
+			// and not noted as one that failed, so that it is called at once
+			// should the seeds go quiet.
+			if !mayCall(address) {
+				continue
+			}
 			if time.Now().Before(relayRetryNotUntil[address]) {
 				continue
 			}
@@ -186,7 +193,7 @@ func runRelayUplink(address string, announcedID string) {
 	// A far end running an older version does not know this line and lets
 	// it pass; it is then sent whole blocks, as before.
 	writeFrame(conn, "RELAY_FEATURES:"+relayFeatureAnnounce)
-	writeFrame(conn, "PEER_PING:DISCOVERY_REQUEST")
+	writeFrame(conn, peerPing())
 
 	stopPinging := make(chan struct{})
 	defer close(stopPinging)
@@ -198,7 +205,7 @@ func runRelayUplink(address string, announcedID string) {
 			case <-stopPinging:
 				return
 			case <-ticker.C:
-				writeFrame(conn, "PEER_PING:DISCOVERY_REQUEST")
+				writeFrame(conn, peerPing())
 			}
 		}
 	}()
@@ -260,6 +267,7 @@ func runRelayUplink(address string, announcedID string) {
 				return
 			}
 			noteRelayIdentity(conn, strings.TrimSpace(strings.TrimPrefix(msg, "RELAY_ACK:")))
+			noteAnswerFrom(address)
 			if !wasLive {
 				wasLive = true
 				relayUplinkMutex.Lock()
@@ -277,13 +285,26 @@ func runRelayUplink(address string, announcedID string) {
 
 		case strings.HasPrefix(msg, "PEER_LIST:"):
 			// The far end answered our ping with a signed list: it is alive.
-			rememberReachablePeer(address)
 			PeerMapMutex.Lock()
 			if _, known := ActivePeerMap[address]; known || len(ActivePeerMap) < MaxPeerMapCapacity {
 				ActivePeerMap[address] = time.Now()
 			}
 			PeerMapMutex.Unlock()
-			if listed, err := decodePeerList([]byte(strings.TrimPrefix(msg, "PEER_LIST:"))); err == nil {
+			noteAnswerFrom(address)
+			listed, err := decodePeerList([]byte(strings.TrimPrefix(msg, "PEER_LIST:")))
+			if err == nil && listAsksNotToBeListed(listed) {
+				// A private node that happened to be within reach. It is not
+				// remembered for another day and not passed on to others.
+				forgetPeerAnswered(address)
+				forgetCachedPeer(address)
+			} else {
+				rememberReachablePeer(address)
+				if err == nil {
+					// It answered a call: it accepts connections.
+					notePeerAnswered(address)
+				}
+			}
+			if err == nil {
 				relayUplinkMutex.Lock()
 				for _, peer := range listed {
 					peer = strings.TrimSpace(strings.ReplaceAll(peer, "\r", ""))
@@ -320,6 +341,7 @@ func runRelayUplink(address string, announcedID string) {
 				relayUplinkMutex.Unlock()
 				return
 			}
+			askForMissingParent(conn, farHost, incomingBlock)
 			go ProcessIncomingWireBlockWithDelay(incomingBlock)
 
 		case strings.HasPrefix(msg, "TX_BROADCAST:"):

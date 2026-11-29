@@ -25,6 +25,11 @@ func listenAddress(port int) string {
 
 // dialPeer opens a connection to another node.
 func dialPeer(address string, timeout time.Duration) (net.Conn, error) {
+	// A private node opens connections to the seeds only: whoever it
+	// connects to learns its address (see private_node.go).
+	if !mayCall(address) {
+		return nil, errPrivateNodeDoesNotCall
+	}
 	dialer := net.Dialer{Timeout: timeout}
 	if ip := net.ParseIP(Params.ListenHost); ip != nil {
 		dialer.LocalAddr = &net.TCPAddr{IP: ip}

@@ -114,6 +114,7 @@ PROGRAM = [
     "node/decode_limits.go",
     "node/block_relay.go",
     "node/peer_cache.go",
+    "node/private_node.go",
     "node/own_address.go",
     "node/join_check.go",
     "node/listen_host.go",

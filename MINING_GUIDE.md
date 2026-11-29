@@ -250,6 +250,8 @@ Over a long time the two come to the same. A pool does not add to what a machine
 | When you are paid | When your machine finds a block: all of it, straight to your address | In every block the pool finds while your work is recent: your part, straight to your address, in the block itself |
 | Whom you rely on | Nobody | The pool's operator, to hand out honest work, and for any parts too small for a block, which the pool holds until it pays them |
 
+Mining at a pool, your machine connects to the pool and to nothing else, so the choice between a private and a public node ([Installation_Guide.md](Installation_Guide.md), section 7) does not arise: no node runs on your machine.
+
 Nobody has to use a pool. Mining by yourself works exactly as before, and you can change from one to the other whenever you like: the coins arrive at the same address either way.
 
 ### What you need

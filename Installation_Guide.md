@@ -35,7 +35,7 @@ There are two ways to get the program, A and B. **You do only one of them.** Alm
 
 **That is the whole installation. Skip Way B and go straight to "Mine" below.**
 
-What you now have: the folder contains `cvn_miner.exe` (the node, miner and text wallet), `cvn_node.exe` (the desktop wallet) and two files to start them with, `LaunchMiner.bat` and `LaunchWallet.bat`. Nothing is installed anywhere else on your computer. Checking the download is optional; section 11 shows how.
+What you now have: the folder contains `cvn_miner.exe` (the node, miner and text wallet), `cvn_node.exe` (the desktop wallet) and three files to start them with: `LaunchMiner.bat`, `LaunchMinerPublic.bat` and `LaunchWallet.bat`. Nothing is installed anywhere else on your computer. Checking the download is optional; section 11 shows how.
 
 Windows may show "Windows protected your PC" the first time you start a program from the folder, because the programs are not signed by a company. Click **More info**, then **Run anyway**.
 
@@ -50,7 +50,7 @@ Windows may show "Windows protected your PC" the first time you start a program 
 
 ### Mine
 
-Double-click **`LaunchMiner.bat`**. (If you were invited to the development network, do not double-click: use the command in section 7, "Joining the development network". A double-click starts the CVN Testnet, which has not begun yet.)
+Double-click **`LaunchMiner.bat`**. This starts a private node: nobody is told your computer's internet address but the seed nodes it connects to. That is right for most people. `LaunchMinerPublic.bat` starts a public node, which helps the network and makes your address known; section 7, "Private or public", says which to use. (If you were invited to the development network, do not double-click: use the command in section 7, "Joining the development network". A double-click starts the CVN Testnet, which has not begun yet.)
 
 The first time, it asks about your mining address:
 
@@ -77,6 +77,7 @@ Double-clicking is enough for ordinary use. A few things in this guide need an o
 | Use only some processor threads | `LaunchMiner.bat --threads 8` |
 | Mine on another network | `LaunchMiner.bat --network devnet` |
 | Several at once | `LaunchMiner.bat --network devnet --threads 8` |
+| Be a public node, one that others may connect to | `LaunchMinerPublic.bat` (section 7, "Private or public") |
 | Mine at a pool, not by yourself | `LaunchMiner.bat --pool-mine pool.example.org` (section 5 of [MINING_GUIDE.md](MINING_GUIDE.md)) |
 
 Commands in this guide that begin with `cvn_miner.exe` are typed the same way. Where one is shown beginning with `cvn_miner.exe` and you normally start the miner with `LaunchMiner.bat`, you can use `LaunchMiner.bat` in its place: it passes everything after its name on to the program.
@@ -132,6 +133,8 @@ To mine to a different wallet, or to limit the processor threads used:
 
 To keep the miner running after you close the terminal, start it inside `screen` or `tmux`.
 
+Started like this the node is private: nobody is told your machine's internet address but the seed nodes it connects to. Add `--public` to make it a public node that others may connect to, which helps the network. Section 7, "Private or public", says which to use.
+
 ### The wallet
 
 While the miner runs in one terminal, open a second one:
@@ -144,7 +147,7 @@ The desktop wallet with a window exists on Windows only. On Linux the text walle
 
 ### Running a node that does not mine
 
-A node does not have to mine. Started with `--no-mining` it keeps the whole chain, checks every block and transfer, and passes them on to other nodes, and that is all. It needs no wallet and no mining address, and very little memory.
+A node does not have to mine. Started with `--no-mining` it keeps the whole chain, checks every block and transfer, and passes them on to other nodes, and that is all. Such a node is there to serve the network, so it is public: other nodes are told its address and may connect to it. Add `--private` if you do not want that. It needs no wallet and no mining address, and very little memory.
 
 ```bash
 ./cvn_node --no-mining
@@ -300,19 +303,48 @@ The program checks a header you supply: it must carry the work of a real, curren
 
 **If Bitcoin replaces that block.** About one Bitcoin block in several hundred is replaced by another moments after it appears. Nodes could then have started from two different blocks and be on two networks. The rule is fixed in advance and is nobody's to decide: **the network is the one that begins from the Bitcoin block still in Bitcoin's chain six blocks later. Blocks mined on the other are void.** For the first hour or so the program keeps following Bitcoin's headers to see whether its Bitcoin block is still the one at that height, and it also compares its first block with the seed nodes'. If either check fails it says so, repeatedly. To move over to the right network: stop the program, delete `genesis_anchor_NETWORK.txt` and that network's chain database, and start again. Your wallet is not in those files.
 
+### Private or public
+
+A node is one of two things, chosen each time it starts. You mine and earn exactly the same either way.
+
+| | Private | Public |
+|---|---|---|
+| How you start it on Windows | `LaunchMiner.bat` | `LaunchMinerPublic.bat` |
+| How you start it on Linux | `./cvn_node` | `./cvn_node --public` |
+| Who is told your internet address | The seed nodes you connect to, and nobody else | The seed nodes, and every node that asks one of them for other nodes |
+| Your router | Is not asked to open anything | Is asked to open the network's two ports |
+| Other nodes connecting to you | No | Yes |
+| Receiving blocks, mining, sending and receiving coins | Yes | Yes |
+
+**Use private if you only want to mine or use a wallet.** It is what you get if you do nothing, and it is right for most people, above all at home. Your computer opens its own connections to the seed nodes and receives blocks down them, so nobody ever needs to connect to you and nobody needs your address.
+
+**Use public if you want to help the network hold together**, and do not mind your internet address being known. Public nodes are how nodes still find each other, and how blocks still travel, when the seed nodes cannot be reached. A rented server is the natural place for one. So is a home connection, if you are content for its address to be on a list that anyone who runs the program can read.
+
+To change, stop the miner and start it the other way. Nothing else needs doing.
+
+What private does not hide, so that nobody is misled:
+
+- The seed nodes you connect to see your internet address. They have to, to send you blocks.
+- A seed node still running a version from before this choice existed passes your address on as it always did. The project's own seeds are updated with each release.
+- If no seed node answers for a minute and a half, your node connects to the public nodes it knows of, so as not to be cut off, and those see your address. It says so on the screen when it starts doing this and when it stops.
+- Your balance, your transfers and the address your mining is paid to are public on this chain in any case. What is kept back is which internet connection they belong to.
+- Private stops the program asking your router to open ports. A port you opened in your router by hand stays open until you close it. One that an earlier version of the program asked for closes by itself within the hour.
+
+A node that does not mine (`--no-mining`) and a pool are there to serve the network, so they are public unless started with `--private`. Nodes you name with `--connect` are treated as you treat the seeds.
+
 ### If the seed nodes cannot be reached, or you do not trust them
 
 Seed nodes are only where a new node looks first. They have no say over the rules: your node checks every block itself and follows whichever chain proves the most work, wherever it came from.
 
 - To start from nodes you choose, add `--connect HOST` or `--connect HOST,HOST,...` (for example a friend's node, or your own second machine). They are asked alongside the seeds.
-- A node remembers the nodes it has met and uses them when the seeds are silent.
+- A node remembers the nodes it has met and uses them when the seeds are silent. A private node does this too, once no seed has answered for a minute and a half.
 - A node will not normally replace more than 100 of its own blocks. For a new node that limit does not apply to anything it has taken on the seeds' word: until some node that is not a seed has shown it holds the same chain, a newcomer follows whichever chain proves the most work, however far back the two part, and stopping and starting the program does not change that. So the seeds alone can never hold a newcomer on a chain of their own.
 - If a seed tells your miner the network is ahead and then does not deliver the blocks, your miner waits two minutes at most.
 
 ### What the program contacts
 
-- The seed nodes of the network you chose (listed in [README.md](README.md)), and other nodes it learns of from them.
-- Your own router, to ask it to open the network's ports (switch off with the environment variable `CVN_DISABLE_UPNP`).
+- The seed nodes of the network you chose (listed in [README.md](README.md)), and any node you named with `--connect`. A public node also contacts other nodes it learns of from them. A private node does so only while no seed answers.
+- If the node is public: your own router, to ask it to open the network's ports (switch off with the environment variable `CVN_DISABLE_UPNP`). A private node asks its router for nothing.
 - On a launch network that has not started yet, and for about an hour after it starts: a few computers on the Bitcoin network, found through the Bitcoin project's published look-up names, to fetch Bitcoin block headers and nothing else. If none can be reached it asks the Bitcoin block explorers mempool.space, blockstream.info, mempool.emzy.de, btcscan.org and mempool.ninja for the same headers. `--no-anchor-lookup` switches all of this off.
 - Nothing else. It sends no usage reports and checks for no updates.
 

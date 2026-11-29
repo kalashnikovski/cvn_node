@@ -422,34 +422,30 @@ func serveInboundConnection(conn net.Conn, pooled bool) {
 		}
 
 		if strings.HasPrefix(msg, "PEER_PING:") {
-			PeerMapMutex.Lock()
-			if len(ActivePeerMap) >= MaxPeerMapCapacity {
-				var oldestPeer string
-				oldestTime := time.Now()
-				for peer, lastSeen := range ActivePeerMap {
-					if lastSeen.Before(oldestTime) {
-						oldestTime = lastSeen
-						oldestPeer = peer
-					}
+			canonicalPeerKey := Params.gossipAddress(remoteIP)
+			if pingAsksNotToBeListed(msg) {
+				// A private node. No note is kept of it and it is named to
+				// nobody (see private_node.go). What it sends still arrives,
+				// and what this node sends still goes down its connection.
+				PeerMapMutex.Lock()
+				delete(ActivePeerMap, canonicalPeerKey)
+				PeerMapMutex.Unlock()
+				forgetPeerAnswered(canonicalPeerKey)
+			} else if !isOwnHost(remoteIP) {
+				// (A ping from one of this machine's own addresses is this
+				// node talking to itself; it is answered, and not kept.)
+				PeerMapMutex.Lock()
+				if _, known := ActivePeerMap[canonicalPeerKey]; !known && len(ActivePeerMap) >= MaxPeerMapCapacity {
+					dropOldestLocked(ActivePeerMap)
 				}
-				if oldestPeer != "" {
-					delete(ActivePeerMap, oldestPeer)
-				}
-			}
-			// A ping from one of this machine's own addresses is this node
-			// talking to itself; it is answered, and not listed as a peer.
-			if !isOwnHost(remoteIP) {
-				canonicalPeerKey := Params.gossipAddress(remoteIP)
 				ActivePeerMap[canonicalPeerKey] = time.Now()
+				PeerMapMutex.Unlock()
+				// It is passed on to others only once it has answered a call.
+				considerCallingBack(canonicalPeerKey)
 			}
 
-			var peers []string
-			for p := range ActivePeerMap {
-				peers = append(peers, p)
-			}
-			PeerMapMutex.Unlock()
-
-			listBytes, _ := json.Marshal(peers)
+			// The seeds, and the nodes heard from that accept connections.
+			listBytes, _ := json.Marshal(peersToPassOn())
 			writeFrame(conn, fmt.Sprintf("PEER_LIST:%s", string(listBytes)))
 			continue
 		}
@@ -490,6 +486,9 @@ func serveInboundConnection(conn net.Conn, pooled bool) {
 				banPeer(remoteIP, "sent a block with invalid proof of work")
 				return
 			}
+			// If it came without the block it stands on, the sender is asked
+			// for that one down this connection (see askForMissingParent).
+			askForMissingParent(conn, remoteIP, incomingBlock)
 			go ProcessIncomingWireBlockWithDelay(incomingBlock)
 			continue
 		}
@@ -820,23 +819,24 @@ func runPeerDiscovery() {
 	}
 }
 
-// askForPeers asks one node which nodes it knows of, and says hello to each
-// of those this node has not met.
-func askForPeers(address string) {
+// askPeer calls one node, says hello and reads the list it answers with. It
+// reports the list, and whether the node answered with one signed for this
+// network.
+func askPeer(address string) (listed []string, answered bool) {
 	conn, err := dialPeer(address, 2*time.Second)
 	if err != nil {
-		return
+		return nil, false
 	}
 	defer conn.Close()
-	writeFrame(conn, "PEER_PING:DISCOVERY_REQUEST")
+	writeFrame(conn, peerPing())
 	_ = conn.SetReadDeadline(time.Now().Add(4 * time.Second))
 	payload, signature, err := readSmallFrame(conn)
 	if err != nil {
-		return
+		return nil, false
 	}
 	response := string(payload)
 	if !strings.HasPrefix(response, "PEER_LIST:") {
-		return
+		return nil, false
 	}
 	// A node that answered with a correctly signed list is alive, so it is
 	// listed now. Until this was added a node only learned of another when
@@ -844,15 +844,33 @@ func askForPeers(address string) {
 	// blocks were sent to nobody. A list that is not signed for this network
 	// is not read at all.
 	if !VerifyPayloadHMAC(payload, signature) {
-		return
+		return nil, false
 	}
 	PeerMapMutex.Lock()
 	if _, known := ActivePeerMap[address]; known || len(ActivePeerMap) < MaxPeerMapCapacity {
 		ActivePeerMap[address] = time.Now()
 	}
 	PeerMapMutex.Unlock()
-	listed, err := decodePeerList([]byte(strings.TrimPrefix(response, "PEER_LIST:")))
+	noteAnswerFrom(address)
+	listed, err = decodePeerList([]byte(strings.TrimPrefix(response, "PEER_LIST:")))
 	if err != nil {
+		return nil, true
+	}
+	// It answered a call, so it accepts connections and may be passed on to
+	// others, unless it is a private node that happened to be within reach.
+	if listAsksNotToBeListed(listed) {
+		forgetPeerAnswered(address)
+	} else {
+		notePeerAnswered(address)
+	}
+	return listed, true
+}
+
+// askForPeers asks one node which nodes it knows of, and says hello to each
+// of those this node has not met.
+func askForPeers(address string) {
+	listed, answered := askPeer(address)
+	if !answered {
 		return
 	}
 	greeted := make(map[string]bool)
@@ -874,7 +892,7 @@ func askForPeers(address string) {
 		// A ping is how the other node comes to list this one.
 		go func(other string) {
 			if hello, err := dialPeer(other, 2*time.Second); err == nil {
-				writeFrame(hello, "PEER_PING:DISCOVERY_REQUEST")
+				writeFrame(hello, peerPing())
 				hello.Close()
 			}
 		}(other)

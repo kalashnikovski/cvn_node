@@ -15,6 +15,7 @@ Website: https://covenantstandard.online. The seed nodes, what each holds, and t
 - Blocks travel over the connections nodes already have open, and a large block is announced first and sent only to nodes that ask for it.
 - A new node joins the network that is there. If the seeds it was given do not answer it waits, and if they are on another chain it stops and says so; it does not start a chain of its own.
 - No port forwarding needed: a node behind a home router still receives blocks and can mine.
+- A miner is private unless its owner chooses otherwise. Its internet address is known to the seed nodes it connects to and is passed on to nobody, and its router is not asked to open anything. `LaunchMinerPublic.bat`, or `--public`, makes it a public node that others may connect to. Which to use is in [Installation_Guide.md](Installation_Guide.md), section 7.
 - A node saves a checked copy of its chain once a day and keeps the newest seven. The daily check is a quick one. Putting a copy back first works the whole chain out again from its blocks, coin by coin.
 - Downloads anyone can check: every release lists its SHA-256 sums, is signed by GitHub as built from its tag, and can be rebuilt to the same bytes.
 
@@ -27,7 +28,7 @@ Full step-by-step instructions are in [Installation_Guide.md](Installation_Guide
 ### Windows
 
 1. Download `cvn_node_windows.zip` from the newest [release](https://github.com/kalashnikovski/cvn_node/releases) and unpack it.
-2. In the unpacked folder, double-click `LaunchMiner.bat` to create a wallet and start mining. **Write the 24 recovery words down when they are shown.** If it shows a mining address that is not yours, choose "Create a new wallet".
+2. In the unpacked folder, double-click `LaunchMiner.bat` to create a wallet and start mining. (This starts a private node, which is right for most people; `LaunchMinerPublic.bat` starts a public one.) **Write the 24 recovery words down when they are shown.** If it shows a mining address that is not yours, choose "Create a new wallet".
 3. Double-click `LaunchWallet.bat` for the desktop wallet.
 
 To build from the source instead: install [Go](https://go.dev/dl/), download this repository, and run `build_clean.bat`. Every step is spelled out in [Installation_Guide.md](Installation_Guide.md).

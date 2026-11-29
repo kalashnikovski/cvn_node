@@ -72,7 +72,7 @@ The script:
 
 - builds the program in `/opt/cvn_node`;
 - makes a user named `cvnpool` for the node to run as. That user can write in the pool's own folder, `/var/lib/cvn_pool/NETWORK`, and nowhere else, and cannot read root's files;
-- opens the network's two ports and the work port in the firewall;
+- opens the network's two ports and the work port in the firewall. A pool is a public node: other nodes are told its address and may connect to it, and its miners must be able to reach it in any case;
 - installs the pool as a service, `cvn-pool-NETWORK`, that starts when the server boots and restarts if it stops;
 - installs the timer that pays the miners every five hours. It does nothing until you have given it the pool's key, which you do once (section 4).
 

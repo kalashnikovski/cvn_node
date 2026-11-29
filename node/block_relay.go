@@ -250,6 +250,39 @@ func handleBlockAnnouncement(conn net.Conn, from, body string) {
 	if json.Unmarshal([]byte(body), &announced) != nil || announced.Height <= 0 || !isLowerHex(announced.Hash, 64) {
 		return
 	}
+	followAnnouncedBlock(conn, from, announced)
+}
+
+// askForMissingParent deals with a block that came down a connection when
+// this node does not hold the block it stands on. Whoever sent the child
+// has the parent, so the parent is asked for down the same connection, as
+// if it had been announced there. The child is then kept until the parent is
+// in place (see placeAfterItsParent), and a parent that comes without its
+// own parent is dealt with the same way, a block at a time, back to a block
+// this node holds.
+//
+// Without this, a block that was missed could only be downloaded from a
+// node that accepts connections. A private miner, and any miner behind a
+// router that lets nothing in, accepts none: if the seeds missed one of its
+// blocks, every later block of its arrived without a parent and could not
+// be placed, and nobody could fetch what was missing.
+//
+// It asks only for a parent above this node's own newest block and within
+// missingParentReach of it, which is as far back as the sender hands blocks
+// over. A block from another branch, or from further ahead, is left to the
+// comparison of chains. The same limits hold as for any announced block (see
+// followAnnouncedBlock).
+func askForMissingParent(conn net.Conn, from string, block Block) {
+	height, _ := latestTipID()
+	if block.Index < height+2 || block.Index > height+1+missingParentReach || !isLowerHex(block.PrevHash, 64) {
+		return
+	}
+	followAnnouncedBlock(conn, from, blockAnnouncement{Height: block.Index - 1, Hash: block.PrevHash})
+}
+
+// followAnnouncedBlock is handleBlockAnnouncement once the announcement has
+// been read.
+func followAnnouncedBlock(conn net.Conn, from string, announced blockAnnouncement) {
 	if haveBlock(announced) {
 		return
 	}
@@ -269,11 +302,17 @@ func handleBlockAnnouncement(conn net.Conn, from, body string) {
 	}
 	// A block nobody has announced before. Old entries are cleared, and the
 	// announcement is let pass if this address has begun its share already.
+	//
+	// Only blocks that have not come count against an address. The share is
+	// there because announcing a block that does not exist costs nothing; a
+	// block that came was real, and its sender did what it said. When those
+	// counted too, a miner that found more than eight large blocks in half a
+	// minute had the ninth passed over by every node it told.
 	begun := make(map[string]int)
 	for hash, other := range blockRelay.fetching {
 		if time.Since(other.lastAsked) > blockFetchKept {
 			delete(blockRelay.fetching, hash)
-		} else {
+		} else if other.arrived.IsZero() {
 			begun[other.first]++
 		}
 	}
@@ -462,9 +501,22 @@ func placeAfterItsParent(block Block) bool {
 	return true
 }
 
+// missingParentReach is how far above its own newest block a node will mend a
+// gap by asking for parents one at a time (askForMissingParent), and how far
+// back in its own chain a node hands a block over when asked for it by its
+// identifier (handleBlockRequest). It is the number of its own blocks a node
+// may be asked to replace. Anything further is fetched the ordinary way, when
+// a node catches up.
+const missingParentReach = 100
+
 // handleBlockRequest answers "send me block H" with the block, if it is one
-// of those this node passed on lately. Older blocks are fetched the ordinary
-// way, when a node catches up.
+// of those this node passed on lately, or one of the newest blocks of its own
+// chain. The second is for a node that missed a block and has no other way
+// to get it: a miner that accepts no connections cannot be downloaded from,
+// but it can be asked down the connection it opened (askForMissingParent).
+// What is handed over is one block of the chain per request, named by both
+// its height and its identifier, and requests are held to the same allowance
+// as every other message.
 func handleBlockRequest(conn net.Conn, body string) {
 	var wanted blockAnnouncement
 	if json.Unmarshal([]byte(body), &wanted) != nil || !isLowerHex(wanted.Hash, 64) {
@@ -472,5 +524,17 @@ func handleBlockRequest(conn net.Conn, body string) {
 	}
 	if payload, kept := recentBlockPayload(wanted.Hash); kept {
 		writeFrame(conn, payload)
+		return
+	}
+	height, _ := latestTipID()
+	if wanted.Height < 1 || wanted.Height > height || wanted.Height < height-missingParentReach {
+		return
+	}
+	block := GetBlockByHeightFromDB(wanted.Height)
+	if block.Hash != wanted.Hash {
+		return
+	}
+	if encoded, err := json.Marshal(block); err == nil {
+		writeFrame(conn, "BLOCK_BROADCAST:"+string(encoded))
 	}
 }

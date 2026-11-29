@@ -186,6 +186,15 @@ func Run(frontendAssets embed.FS) {
 	if mineAtAskedBy != "" {
 		os.Exit(RunPoolMiner(mineAt, mineAtAskedBy, os.Args))
 	}
+	// Private or public (see private_node.go). A seed and a pool serve the
+	// network and are public unless told otherwise. A miner is private
+	// unless told otherwise: nobody needs to connect to it.
+	private, privacyErr := privacyRequested(os.Args, seedOnly || isPool)
+	if privacyErr != nil {
+		fmt.Println("🚨 " + privacyErr.Error())
+		os.Exit(1)
+	}
+	setNodePrivate(private)
 	if isPool {
 		poolAddress = pool
 		CustomMinerAddress = pool
@@ -237,6 +246,9 @@ func Run(frontendAssets embed.FS) {
 	} else {
 		log.Printf("🪪 Mining rewards go to %s\n", CustomMinerAddress)
 	}
+
+	announceNetworkStatus(privacyLine())
+	go runPrivacyWatch()
 
 	go serveSyncAPI()
 	StartPeerCache()
