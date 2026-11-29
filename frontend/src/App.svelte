@@ -190,7 +190,7 @@
 			txStatusMessage = "❌ ERROR: Enter the private key of the wallet whose coins you want to renew.";
 			return;
 		}
-		if (!window.confirm(`Renew the coins of this wallet that are within a year of their seven-year date, or have a fifth set aside?\n\nThey are sent back to the wallet's own address, which gives each a new seven-year count and takes back anything set aside. ${feeOnOwnCoinsInWords("up to 25")}`)) {
+		if (!window.confirm(`Renew the coins of this wallet that are within a year of their seven-year date, or have something set aside?\n\nThey are sent back to the wallet's own address, which gives each a new seven-year count and takes back anything set aside. ${feeOnOwnCoinsInWords("up to 25")}`)) {
 			txStatusMessage = "Nothing was sent.";
 			return;
 		}
@@ -339,11 +339,11 @@
 					<div style="color: #8a8a9e; font-size: 0.72rem; line-height: 1.3;">
 						Combine merges many small coins (one per block mined) into a few large ones in your own wallet. It uses the private key above and is sent with no fee; your balance stays the same.
 					</div>
-					<button type="button" onclick={handleRenewCoins} title="A coin that has not been spent for seven years has a fifth of its value set aside. It stays yours for seven more years and then goes to the vault. This sends the coins that are within a year of their date, and those with a fifth set aside, back to your own address: each gets a new seven-year count and anything set aside is taken back. It needs only your private key. No fee is needed." style="background: #161624; color: #00ff66; border: 1px solid #00ff66; padding: 0.6rem; font-weight: bold; font-family: monospace; cursor: pointer; border-radius: 3px; text-transform: uppercase; letter-spacing: 1px;">
+					<button type="button" onclick={handleRenewCoins} title="A coin that has not been spent for seven years has a fifth of its value set aside, or all of it if it is too small to lose a fifth. What is set aside stays yours for seven more years and then goes to the vault. This sends the coins that are within a year of their date, and those with something set aside, back to your own address: each gets a new seven-year count and anything set aside is taken back. It needs only your private key. No fee is needed." style="background: #161624; color: #00ff66; border: 1px solid #00ff66; padding: 0.6rem; font-weight: bold; font-family: monospace; cursor: pointer; border-radius: 3px; text-transform: uppercase; letter-spacing: 1px;">
 						♻️ Renew My Coins
 					</button>
 					<div style="color: #8a8a9e; font-size: 0.72rem; line-height: 1.3;">
-						Renew gives coins that are within a year of their seven-year date a new seven-year count, and takes back a fifth that was set aside on a coin at such a date, by sending them back to your own wallet. It uses the private key above and is sent with no fee; your balance stays the same.
+						Renew gives coins that are within a year of their seven-year date a new seven-year count, and takes back what was set aside on a coin at such a date (a fifth of it, or all of a coin too small to lose a fifth), by sending them back to your own wallet. It uses the private key above and is sent with no fee; your balance stays the same.
 					</div>
 					<label style="color: #8a8a9e; font-size: 0.72rem; line-height: 1.3; display: flex; gap: 0.4rem; align-items: flex-start;">
 						<input type="checkbox" bind:checked={payFeeOnOwnCoins} />

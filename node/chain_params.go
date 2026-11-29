@@ -197,11 +197,24 @@ var cvnTestnetParams = ChainParams{
 	// The minimum is what one slow processor thread can still meet in about
 	// a block interval. The start is set for a publicly announced first day:
 	// about 55,000 hashes per second meets it once every 45 seconds, which
-	// is one fast desktop and a dozen ordinary ones. Too high corrects
-	// itself within a few blocks (difficulty falls by up to 39% a block, and
-	// halves after six minutes without one); too low hands the first miners
-	// a run of fast blocks, because difficulty rises by 5% a block at most.
-	// So the guess errs high.
+	// is one fast desktop and a dozen ordinary ones.
+	//
+	// A start that is too low hands the first miners a run of fast blocks,
+	// because difficulty rises by 5% a block at most. A start that is too
+	// high costs only time, but more of it than the rule's limits suggest.
+	// For the first 20 blocks difficulty cannot go below the start at all
+	// (see CalculateHeartbeatDifficulty), so those blocks come as many times
+	// too slowly as the start is too high: seven times too high is an hour
+	// and three quarters for the 20, where 15 minutes is meant. After them
+	// it falls only as fast as blocks are late.
+	// The 39% a block that the rule allows is for a block more than eight
+	// minutes late, and a block dated six minutes after its parent is mined
+	// at half, but an ordinary slow block lowers it by a few percent. Seen
+	// on the development network on 28 November 2026, when the larger of
+	// two miners stopped: a difficulty 2.8 times too high was still about a
+	// fifth too high after 26 blocks and half an hour.
+	//
+	// So the guess errs high, and by a little.
 	PowSchedule:                []PowEra{{FromHeight: 1, Algorithm: PowRandomX, MinDifficulty: 5000}},
 	KeyEpochBlocks:             1920,
 	KeyLagBlocks:               100,

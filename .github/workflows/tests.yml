@@ -48,3 +48,26 @@ jobs:
           CGO_ENABLED: '0'
           GOOS: windows
         run: go build -tags server -o cvn_miner.exe .
+
+  # A node on an ARM server must work out the same hashes as a node on any
+  # other machine, or it would disagree about which blocks are valid. The
+  # engine has different code for ARM processors, so its known values are
+  # worked out on one here: CVN's own, and RandomX's published ones.
+  arm:
+    name: Known hashes on ARM
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Say which processor this is
+        run: uname -m && go env GOARCH
+      - name: CVN's known hashes
+        run: go test -v -timeout 30m ./internal/randomx/
+      - name: RandomX's published values
+        run: go test -v -timeout 30m -tags randomx_reference ./internal/randomx/
+      - name: Build for Linux on ARM
+        env:
+          CGO_ENABLED: '0'
+        run: go build -o cvn_node .

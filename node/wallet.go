@@ -325,7 +325,7 @@ func textWalletRenew(ask func(string) string, reader *bufio.Reader) {
 	fmt.Println(" Spending the coin, even to your own address, makes it a new coin with a")
 	fmt.Println(" new seven-year count, and takes back anything that was set aside on it.")
 	fmt.Println(" Renewing sends back to your own address the coins that are within a year")
-	fmt.Println(" of their date and those with a fifth set aside. No fee is needed. Your")
+	fmt.Println(" of their date and those with something set aside. No fee is needed. Your")
 	fmt.Println(" balance does not change, apart from any fee you choose to pay.")
 	fmt.Println()
 
