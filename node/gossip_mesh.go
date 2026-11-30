@@ -817,6 +817,14 @@ const freshCallFeatureWait = time.Second
 // version says nothing back, and after a moment is sent the whole block, as
 // it always was. Large blocks used to be sent whole on every one of these
 // calls, up to eight times by every node.
+//
+// After a block the call is kept for a moment, and the blocks below it are
+// handed over if they are asked for (see answerBlockRequestsOn). The call
+// used to end as soon as the block was sent. A node that did not hold the
+// block's parent asked for it down this line and was asking nobody: a miner
+// that came back from a cut called each seed with its newest block, and no
+// seed could fetch the ones before it (seen on the development network, 30
+// November 2026).
 func callAndSend(address, payload, announcement string) {
 	conn, err := dialPeer(address, 3*time.Second)
 	if err != nil {
@@ -825,6 +833,9 @@ func callAndSend(address, payload, announcement string) {
 	defer conn.Close()
 	if announcement == "" {
 		writeFrame(conn, payload)
+		if strings.HasPrefix(payload, "BLOCK_BROADCAST:") {
+			answerBlockRequestsOn(conn, blockFetchPatience)
+		}
 		return
 	}
 	writeFrame(conn, "RELAY_FEATURES:"+relayFeatureAnnounce)
@@ -833,20 +844,46 @@ func callAndSend(address, payload, announcement string) {
 	if err != nil || !VerifyPayloadHMAC(answer, signature) ||
 		!strings.HasPrefix(string(answer), "RELAY_FEATURES:") || !strings.Contains(string(answer), relayFeatureAnnounce) {
 		writeFrame(conn, payload)
+		answerBlockRequestsOn(conn, blockFetchPatience)
 		return
 	}
 	writeFrame(conn, announcement)
 	// The other node may ask at once, or only after waiting on someone it
 	// asked first. The call is kept for as long as that can take.
-	_ = conn.SetReadDeadline(time.Now().Add(3 * blockFetchPatience))
-	for {
+	answerBlockRequestsOn(conn, 3*blockFetchPatience)
+}
+
+// answerBlockRequestsOn keeps a call this node made open for a moment and
+// hands over the blocks asked for down it: the block that was announced,
+// and the blocks below the one that was sent, a block at a time, for a node
+// that is missing them (see askForMissingParent at the other end).
+//
+// The first request is waited for as long as the caller says. Each request
+// answered earns the wait for one block more, and nothing else earns any
+// time, so a far end that only talks cannot hold the call open. No more
+// blocks are handed over than a gap is mended this way, each is one that
+// handleBlockRequest would hand to anyone who asked, and none is handed
+// over twice: a far end that asks for a block it has just been sent is not
+// mending a gap, and the call ends.
+func answerBlockRequestsOn(conn net.Conn, firstWait time.Duration) {
+	until := time.Now().Add(firstWait)
+	asked := make(map[string]bool)
+	for answered := 0; answered <= missingParentWalk; {
+		_ = conn.SetReadDeadline(until)
 		request, signature, err := readSmallFrame(conn)
 		if err != nil || !VerifyPayloadHMAC(request, signature) {
 			return
 		}
 		if msg := string(request); strings.HasPrefix(msg, "BLOCK_REQUEST:") {
-			handleBlockRequest(conn, strings.TrimPrefix(msg, "BLOCK_REQUEST:"))
-			return
+			body := strings.TrimPrefix(msg, "BLOCK_REQUEST:")
+			var wanted blockAnnouncement
+			if json.Unmarshal([]byte(body), &wanted) != nil || asked[wanted.Hash] {
+				return
+			}
+			asked[wanted.Hash] = true
+			handleBlockRequest(conn, body)
+			answered++
+			until = time.Now().Add(blockFetchPatience)
 		}
 	}
 }

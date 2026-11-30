@@ -39,7 +39,16 @@ const (
 	relayPingInterval      = 15 * time.Second
 	relayReadTimeout       = 45 * time.Second
 	relayRetryAfterFailure = 2 * time.Minute
-	relayMaxSubscribers    = 256
+	// relayRetryASeed is the same wait for a seed, or a node this node's
+	// owner named. Such a node is known to accept connections, so one that
+	// could not be reached is down for the moment, or this node's own line
+	// is. It used to be left alone for the two minutes too. A miner whose
+	// line had been down for a while then sat out the rest of them after
+	// the line came back, with no connection to any seed, and what it had
+	// mined alone reached the seeds that much later (seen on the
+	// development network, 30 November 2026).
+	relayRetryASeed     = 20 * time.Second
+	relayMaxSubscribers = 256
 )
 
 // localNodeInstanceID is random per process. It lets a node notice that an
@@ -100,6 +109,14 @@ var (
 	relayCandidates    = make(map[string]time.Time) // public peers learned from peer lists
 	relayUplinkMutex   sync.Mutex
 )
+
+// relayRetryWait is how long a node that could not be called is left alone.
+func relayRetryWait(address string) time.Duration {
+	if isTrustedAddress(address) {
+		return relayRetryASeed
+	}
+	return relayRetryAfterFailure
+}
 
 // RelayUplinkLiveCount is how many peers are currently pushing blocks to us.
 func RelayUplinkLiveCount() int {
@@ -164,11 +181,14 @@ func runRelayUplink(address string, announcedID string) {
 	wasLive := false
 	everConnected := false
 	defer func() {
+		// Worked out before the lock is taken: it may read the list of
+		// nodes this node's owner named.
+		wait := relayRetryWait(address)
 		relayUplinkMutex.Lock()
 		delete(relayUplinks, address)
 		if !everConnected {
 			// Unreachable (most likely a firewalled peer): do not hammer it.
-			relayRetryNotUntil[address] = time.Now().Add(relayRetryAfterFailure)
+			relayRetryNotUntil[address] = time.Now().Add(wait)
 		}
 		relayUplinkMutex.Unlock()
 		if wasLive {

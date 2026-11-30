@@ -112,7 +112,7 @@ func TestOnlySoManyBlocksAreKeptWaitingForAParent(t *testing.T) {
 	asked := func(parent string) {
 		now := time.Now()
 		blockRelay.Lock()
-		blockRelay.fetching[parent] = &blockFetch{began: now, lastAsked: now.Add(-5 * time.Second), first: "198.51.100.7", heard: map[string]bool{}}
+		blockRelay.fetching[parent] = &blockFetch{began: now, lastAsked: now.Add(-5 * time.Second), first: "198.51.100.7", heard: map[string]net.Conn{}}
 		blockRelay.Unlock()
 	}
 	// The chain is at block 0, so a block 2 is two ahead of it.

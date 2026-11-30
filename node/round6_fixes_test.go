@@ -143,7 +143,7 @@ func TestARivalOfTheNewestBlockIsNotKeptWaiting(t *testing.T) {
 	tip := GetLatestBlockInternal()
 
 	blockRelay.Lock()
-	blockRelay.fetching[tip.PrevHash] = &blockFetch{lastAsked: time.Now(), first: "10.0.0.1", heard: map[string]bool{"10.0.0.1": true}}
+	blockRelay.fetching[tip.PrevHash] = &blockFetch{lastAsked: time.Now(), first: "10.0.0.1", heard: map[string]net.Conn{"10.0.0.1": nil}}
 	blockRelay.Unlock()
 
 	rival := Block{Version: 1, Index: tip.Index, PrevHash: tip.PrevHash, Hash: testHash("d")}

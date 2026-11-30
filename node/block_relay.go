@@ -93,9 +93,14 @@ var blockRelay = struct {
 type blockFetch struct {
 	began     time.Time // when it was first asked for
 	lastAsked time.Time
-	arrived   time.Time       // when a copy of the block came in; zero until then
-	first     string          // the address whose announcement began it
-	heard     map[string]bool // addresses that have announced it
+	arrived   time.Time // when a copy of the block came in; zero until then
+	first     string    // the address whose announcement began it
+	// The addresses that have announced it, each with the connection it
+	// last announced it down.
+	heard map[string]net.Conn
+	// The addresses that have been given their one further request, down
+	// another connection (see followAnnouncedBlock).
+	again     map[string]bool
 	waiting   []blockAnnouncer
 	following bool // a goroutine is waiting to ask the next one
 }
@@ -297,11 +302,55 @@ func followAnnouncedBlock(conn net.Conn, from string, announced blockAnnouncemen
 	}
 	blockRelay.Lock()
 	fetch := blockRelay.fetching[announced.Hash]
+	if fetch != nil && fetch.arrived.IsZero() && time.Since(fetch.lastAsked) > blockFetchKept {
+		// Asked for long ago, and it never came. It is followed no longer,
+		// so this is a block nobody has announced. (Such an entry used to
+		// stay until some other new block was announced, and until then the
+		// node that had been asked was not asked again.)
+		delete(blockRelay.fetching, announced.Hash)
+		fetch = nil
+	}
 	if fetch != nil {
-		if fetch.arrived.IsZero() && !fetch.heard[from] && len(fetch.waiting) < blockAnnouncersKept {
-			fetch.heard[from] = true
-			fetch.waiting = append(fetch.waiting, blockAnnouncer{conn, from})
-			if !fetch.following {
+		if fetch.arrived.IsZero() {
+			line, heard := fetch.heard[from]
+			switch {
+			case !heard && len(fetch.waiting) < blockAnnouncersKept:
+				fetch.heard[from] = conn
+				fetch.waiting = append(fetch.waiting, blockAnnouncer{conn, from})
+			case heard && line != conn && !fetch.again[from]:
+				// The same address, down another connection. The one it
+				// was asked on may be closed: a miner back from a cut
+				// called with a block and hung up, the request for the
+				// block below went down that closed line, and when the
+				// miner's own connection was open again the block could
+				// not be asked for there, because its address had been
+				// asked already (seen on the development network, 30
+				// November 2026). So the address is asked once more, down
+				// the newer connection, when the wait for the first request
+				// has run out. It still holds one place among those waiting
+				// to be asked, however many connections it uses.
+				//
+				// Once, and no more. Each request renews the time a block
+				// is followed for, so an address that went on offering the
+				// same block down one connection and then another would be
+				// asked every few seconds and the block followed for good.
+				if fetch.again == nil {
+					fetch.again = make(map[string]bool)
+				}
+				fetch.again[from] = true
+				fetch.heard[from] = conn
+				placed := false
+				for i := range fetch.waiting {
+					if fetch.waiting[i].from == from {
+						fetch.waiting[i].conn = conn
+						placed = true
+					}
+				}
+				if !placed && len(fetch.waiting) < blockAnnouncersKept {
+					fetch.waiting = append(fetch.waiting, blockAnnouncer{conn, from})
+				}
+			}
+			if len(fetch.waiting) > 0 && !fetch.following {
 				fetch.following = true
 				go askNextAnnouncer(announced)
 			}
@@ -380,7 +429,7 @@ func followAnnouncedBlock(conn net.Conn, from string, announced blockAnnouncemen
 		delete(blockRelay.fetching, oldest)
 	}
 	now := time.Now()
-	blockRelay.fetching[announced.Hash] = &blockFetch{began: now, lastAsked: now, first: from, heard: map[string]bool{from: true}}
+	blockRelay.fetching[announced.Hash] = &blockFetch{began: now, lastAsked: now, first: from, heard: map[string]net.Conn{from: conn}}
 	blockRelay.Unlock()
 	askForAnnouncedBlock(blockAnnouncer{conn, from}, announced)
 }
