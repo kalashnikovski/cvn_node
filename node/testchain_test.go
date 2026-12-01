@@ -44,7 +44,11 @@ func startTestChain(t *testing.T, network string, prepare ...func()) {
 	BlockchainFile = filepath.Join(t.TempDir(), "chain.db")
 	InitBoltEngine()
 	setInitialDownload(0, 0, false)
+	// What an earlier test's chain could not do because of damage made on
+	// purpose says nothing of this one (see own_damage.go).
+	forgetOwnDamage()
 	t.Cleanup(func() {
+		forgetOwnDamage()
 		// A pass that compares chains may still be running, started by a
 		// block the test sent. It reads the chain and the settings put back
 		// below, so it finishes first. (Several tests used to end with one

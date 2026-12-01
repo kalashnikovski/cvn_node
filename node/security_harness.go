@@ -108,15 +108,15 @@ func blockCarriesBadWork(b Block) bool {
 	return b.Difficulty != expected || b.Hash != CalculateHash(b) || !BlockProofValid(b, expected)
 }
 
-// banPeer refuses a peer's connections for peerBanDuration.
+// banPeer refuses a peer's connections for peerBanDuration. Whatever good
+// record it had is gone (see peer_standing.go).
 func banPeer(ip, reason string) {
 	if ip == "" {
 		return
 	}
 	ip = limitKey(ip)
-	BlacklistMutex.Lock()
-	MaliciousIPBlacklist[ip] = time.Now().Add(peerBanDuration)
-	BlacklistMutex.Unlock()
+	refusePeer(ip, peerBanDuration)
+	forgetGoodRecord(ip)
 	noteNetworkEvent(fmt.Sprintf("🚫 [PEERS] %s %s. Refusing it for %d minutes.", ip, reason, int(peerBanDuration/time.Minute)))
 }
 
@@ -138,9 +138,12 @@ func pruneNetworkTables(now time.Time) {
 	for ip, until := range MaliciousIPBlacklist {
 		if now.After(until) {
 			delete(MaliciousIPBlacklist, ip)
+			// The file of refusals is written again without it.
+			atomic.StoreInt32(&refusedPeersChanged, 1)
 		}
 	}
 	BlacklistMutex.Unlock()
+	pruneGoodRecords(now)
 
 	IPRegistryMutex.Lock()
 	for ip := range IPMalformedTrack {

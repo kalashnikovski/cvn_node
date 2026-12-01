@@ -163,6 +163,11 @@ func runRelayUplinkManager() {
 			if time.Now().Before(relayRetryNotUntil[address]) {
 				continue
 			}
+			// Nor a node that is shut out for what it sent (see
+			// peer_standing.go).
+			if host, _, err := net.SplitHostPort(address); err == nil && peerIsBanned(host) {
+				continue
+			}
 			if len(relayUplinks) >= relayMaxUplinks {
 				break
 			}
@@ -248,8 +253,9 @@ func runRelayUplink(address string, announcedID string) {
 	rateLimiter := GetIPRateLimiter(who)
 	transferLimiter := GetIPRateLimiter("transfers|" + who)
 
-	// And to the same room for large messages (see frameRoom).
-	room := frameRoomFor(farHost)
+	// And to the same room for large messages (see frameRoom), counted
+	// against the same address as the connections it opened to this node.
+	room := roomShareFor(farHost)
 	var held int64
 	defer func() { room.give(held) }()
 
@@ -264,6 +270,12 @@ func runRelayUplink(address string, announcedID string) {
 			continue
 		}
 		if err != nil || !VerifyPayloadHMAC(payload, signature) {
+			return
+		}
+		// A node that has been shut out since this connection was opened is
+		// heard no further on it, and is not called again while that lasts
+		// (see runRelayUplinkManager).
+		if peerIsBanned(farHost) {
 			return
 		}
 		msg := strings.TrimSpace(string(payload))
@@ -384,14 +396,14 @@ func runRelayUplink(address string, announcedID string) {
 				return
 			}
 			askForMissingParent(conn, who, incomingBlock)
-			go ProcessIncomingWireBlockWithDelay(incomingBlock)
+			go processWireBlockFrom(incomingBlock, who)
 
 		case strings.HasPrefix(msg, "TX_BROADCAST:"):
 			var incomingTx Transaction
 			if decodeTransferFromPeer([]byte(strings.TrimPrefix(msg, "TX_BROADCAST:")), &incomingTx) != nil {
 				continue
 			}
-			queueIncomingTransfer(incomingTx)
+			queueIncomingTransfer(incomingTx, who)
 		}
 	}
 }

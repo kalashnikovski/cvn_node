@@ -97,9 +97,14 @@ func TestMultiNodeAPrivateMinerIsNamedByNobody(t *testing.T) {
 	if !strings.Contains(public.log(), "[PUBLIC] This node is public") || !strings.Contains(seedA.log(), "[PUBLIC] This node is public") {
 		t.Error("a node that does not mine does not say that it is public")
 	}
-	if !connectedTo(seedA, miner) || !connectedTo(seedB, miner) {
-		t.Error("the private miner did not open a connection to each seed")
-	}
+	// This is waited for. The four nodes are started together, and a first
+	// call that finds a seed not yet listening is made again twenty to thirty
+	// seconds later (see relayRetryASeed). It was looked at once, about five
+	// seconds after the start, and failed in one run in which the miner's
+	// first call to one seed had come too early; three runs after it passed.
+	c.eventually(90*time.Second, "the private miner did not open a connection to each seed", func() bool {
+		return connectedTo(seedA, miner) && connectedTo(seedB, miner)
+	})
 	if connectedTo(public, miner) {
 		t.Error("the private miner opened a connection to a node that is not a seed, while the seeds were answering")
 	}

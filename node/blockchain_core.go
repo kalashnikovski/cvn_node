@@ -183,19 +183,49 @@ func ProcessIncomingNetworkBlock(incomingBlock Block) {
 // block, and the source was then set aside for ten minutes. Under the lock
 // each sees the chain as the other left it.
 func placeOnTip(block Block) bool {
+	placed, _ := placeOnTipJudged(block)
+	return placed
+}
+
+// placeOnTipJudged is placeOnTip that also says what the check of the block
+// found, for a caller that has someone to hold to it (see
+// holdSenderToBlock). The verdict is blockNotJudged whenever the block was
+// not checked at all: the chain was being changed, or the block does not
+// stand on the newest block.
+func placeOnTipJudged(block Block) (placed bool, verdict blockVerdict) {
 	StateMutex.Lock()
 	defer StateMutex.Unlock()
 	if atomic.LoadInt32(&IsSyncingActive) == 1 {
 		atomic.StoreInt32(&blockMissedDuringPass, 1)
-		return false
+		return false, blockNotJudged
 	}
 	tip := GetLatestBlockInternal()
 	if block.Index != tip.Index+1 || block.PrevHash != tip.Hash {
-		return false
+		return false, blockNotJudged
 	}
-	return ValidateBlockSignatures(block) && SaveBlockToStorageInternal(block)
+	verdict = judgeBlock(block)
+	if verdict == blockSound && !SaveBlockToStorageInternal(block) {
+		// Checked a moment ago and found sound, with the chain held still
+		// in between, and yet it could not be stored. Storing makes the
+		// same checks again, against the same coins, so what stopped it is
+		// this node's own: a record it needs is damaged, or its disk is
+		// full. The line above this one in the log says which.
+		verdict = blockOwnDamage
+	}
+	if verdict == blockOwnDamage {
+		ownTroubleWithBlock(block, tip.Hash)
+	}
+	return verdict == blockSound, verdict
 }
 func ProcessIncomingWireBlockWithDelay(incomingBlock Block) {
+	processWireBlockFrom(incomingBlock, "")
+}
+
+// processWireBlockFrom deals with a block that came from another node.
+// `from` is the address it came from, which is held to what the check of
+// the block finds (see holdSenderToBlock). It is empty when there is nobody
+// to hold.
+func processWireBlockFrom(incomingBlock Block, from string) {
 	if incomingBlock.Index <= 0 {
 		return // the genesis block is never taken from the network
 	}
@@ -216,14 +246,14 @@ func ProcessIncomingWireBlockWithDelay(incomingBlock Block) {
 	// A block whose parent this node has asked a neighbour for, and which
 	// has not come yet, is kept for a moment and placed once the parent is
 	// here (see placeAfterItsParent).
-	if placeAfterItsParent(incomingBlock) {
+	if placeAfterItsParentFrom(incomingBlock, from) {
 		if askedFor {
 			log.Printf("📦 [RELAY] Block #%d arrived %.1f seconds after it was asked for. It is kept until its parent is in place.\n", incomingBlock.Index, sinceAsked.Seconds())
 		}
 		return
 	}
 	began := time.Now()
-	placeWireBlock(incomingBlock)
+	placeWireBlock(incomingBlock, from)
 	if askedFor {
 		outcome := "It was not placed on top of the chain."
 		if _, tip := latestTipID(); tip == incomingBlock.Hash {
@@ -235,8 +265,9 @@ func ProcessIncomingWireBlockWithDelay(incomingBlock Block) {
 
 // placeWireBlock puts a block that arrived from a neighbour where it belongs:
 // on top of the chain, beside the newest block as its rival, or nowhere, in
-// which case the node compares chains with others.
-func placeWireBlock(incomingBlock Block) {
+// which case the node compares chains with others. `from` is the address it
+// came from, or "" when that is not known (see processWireBlockFrom).
+func placeWireBlock(incomingBlock Block, from string) {
 	if atomic.LoadInt32(&IsSyncingActive) == 1 {
 		atomic.StoreInt32(&blockMissedDuringPass, 1)
 		return
@@ -249,7 +280,9 @@ func placeWireBlock(incomingBlock Block) {
 			requestSyncPassForBlock()
 			return
 		}
-		if placeOnTip(incomingBlock) {
+		placed, verdict := placeOnTipJudged(incomingBlock)
+		holdSenderToBlock(from, incomingBlock, placed, verdict)
+		if placed {
 			inBackground(func() { BroadcastNewBlock(incomingBlock) })
 		}
 		return
@@ -277,10 +310,26 @@ func placeWireBlock(incomingBlock Block) {
 			return
 		}
 		liveTip := GetLatestBlockInternal()
-		adopted := liveTip.Hash == currentTip.Hash &&
-			ValidateBlockSignatures(incomingBlock) &&
-			SaveBlockToStorageInternal(incomingBlock)
+		adopted, verdict := false, blockNotJudged
+		if liveTip.Hash == currentTip.Hash {
+			if verdict = judgeBlock(incomingBlock); verdict == blockSound {
+				if adopted = SaveBlockToStorageInternal(incomingBlock); !adopted {
+					// Found sound and yet not stored: this node's own
+					// trouble, as in placeOnTipJudged. (The rival beat the
+					// newest block by the same count the store uses, so the
+					// store did not turn it away as the weaker of the two.)
+					verdict = blockOwnDamage
+				}
+			}
+			if verdict == blockOwnDamage {
+				// The owner is told. Nothing is held off for it: a rival of
+				// the newest block starts no comparison of chains, and the
+				// next block on top of the newest is checked as usual.
+				sayBlockTrouble(incomingBlock)
+			}
+		}
 		StateMutex.Unlock()
+		holdSenderToBlock(from, incomingBlock, adopted, verdict)
 		if adopted {
 			noteBlockRace(incomingBlock.Index, currentTip.Index, incomingBlock.Hash, currentTip.Hash)
 			fmt.Printf("🔄 [TIP SWITCH] Height %d: adopted competing block %.16s (more work or lower hash) over local %.16s\n", incomingBlock.Index, incomingBlock.Hash, currentTip.Hash)
@@ -335,21 +384,72 @@ func CalculateNextDifficulty(lastBlock Block, nextBlockTimestamp int64) int {
 	return CalculateHeartbeatDifficulty(lastBlock, nextBlockTimestamp)
 }
 
-func ValidateBlockSignatures(b Block) bool {
+// blockVerdict is what a node can say of a block it was asked to check.
+type blockVerdict int
+
+const (
+	// blockNotJudged comes first, so that it is what a verdict is before
+	// anything has set it. A path that forgot to give a verdict must never
+	// read as "sound".
+	//
+	// blockNotJudged: the block was not accepted, and that says nothing
+	// against it or against whoever sent it. It does not stand on a block
+	// this node holds, or it is dated ahead of this node's clock and may be
+	// good in a moment, or this node took the very same block another way.
+	// A block whose proof of work fails is put here too: that is dealt with
+	// where the block came in, before this check (see blockCarriesBadWork).
+	blockNotJudged blockVerdict = iota
+	// blockSound: the block keeps every rule, and may be stored.
+	blockSound
+	// blockBreaksARule: the block stands on a block this node holds, and
+	// breaks a rule that every node reads the same way off the block and
+	// the chain below it. No honest node passes such a block on.
+	blockBreaksARule
+	// blockOwnDamage: the block could not be checked because something in
+	// this node's own file is missing or cannot be read. The block is not
+	// accepted, and is not at fault.
+	blockOwnDamage
+)
+
+// ValidateBlockSignatures reports whether a block keeps every rule.
+func ValidateBlockSignatures(b Block) bool { return judgeBlock(b) == blockSound }
+
+// judgeBlock checks a block against every rule and says why it failed, if
+// it did.
+//
+// Which blocks are sound is exactly what ValidateBlockSignatures always
+// decided: the checks are the same, in the same order, and each still ends
+// the same way. What is new is the reason, so that a node can tell a block
+// that breaks a rule from a block it could not check, and holds only the
+// first against anyone (see holdSenderToBlock and own_damage.go).
+func judgeBlock(b Block) blockVerdict {
 	// There is exactly one genesis block, and the program builds it itself
 	// (see genesis.go). Nothing else at height 0, or below it, is a block.
 	if b.Index <= 0 {
-		return b.Index == 0 && b.Hash == buildGenesisBlock().Hash && b.Hash == CalculateHash(b)
+		if b.Index == 0 && b.Hash == buildGenesisBlock().Hash && b.Hash == CalculateHash(b) {
+			return blockSound
+		}
+		return blockNotJudged
 	}
 	if err := checkBlockFormat(b); err != nil {
 		fmt.Printf("🚨 CONSENSUS REJECTION: Block #%d: %v\n", b.Index, err)
-		return false
+		return blockBreaksARule
 	}
 	// A block is judged against its parent, which must be the block we hold
 	// at the height below.
 	parentBlock := GetBlockByHeightFromDB(b.Index - 1)
 	if parentBlock.Hash == "" {
-		return false
+		return blockNotJudged
+	}
+	// The checks that follow measure the block against the block this node
+	// holds at the height below. A failure says something about the block
+	// only if that is the block it names as its parent. A block from another
+	// branch fails them for no fault of its own, and is not accepted either
+	// way (it is turned away further down, where its coins would be looked
+	// up).
+	broken := blockBreaksARule
+	if parentBlock.Hash != b.PrevHash {
+		broken = blockNotJudged
 	}
 	// A block must move time forward, and may not be dated far ahead of the
 	// clock: a later date is what eases difficulty. (Dates that always move
@@ -357,100 +457,115 @@ func ValidateBlockSignatures(b Block) bool {
 	// it, the rule older chains state separately.)
 	if b.Timestamp <= parentBlock.Timestamp {
 		fmt.Printf("🚨 CONSENSUS REJECTION: Block #%d is not dated after its parent.\n", b.Index)
-		return false
+		return broken
 	}
 	if b.Timestamp > time.Now().Unix()+HeartbeatMaxFutureDriftSeconds {
+		// The one check that reads this node's clock. The same block is
+		// good a little later, so this is never held against it.
 		fmt.Printf("🚨 CONSENSUS REJECTION: Block #%d is dated more than %d s ahead of this node's clock.\n", b.Index, HeartbeatMaxFutureDriftSeconds)
-		return false
+		return blockNotJudged
 	}
 	expectedDiff := CalculateNextDifficulty(parentBlock, b.Timestamp)
 	if b.Difficulty != expectedDiff {
 		fmt.Printf("🚨 REJECTION: Incoming block #%d uses invalid difficulty %d (Expected exactly: %d)\n", b.Index, b.Difficulty, expectedDiff)
-		return false
+		return broken
 	}
 	// The cheap check first: the identifier must be the block's own. Only then
 	// the proof of work, which under RandomX costs real time.
-	if b.Hash != CalculateHash(b) || !BlockProofValid(b, expectedDiff) {
-		return false
+	if b.Hash != CalculateHash(b) {
+		return broken
+	}
+	if !BlockProofValid(b, expectedDiff) {
+		return blockNotJudged
 	}
 	if len(b.Transactions) == 0 {
-		return false
+		return broken
 	}
-	isBlockValid := true
+	// Transfers can only be judged against the coin set just before this
+	// block. That is known when the block sits on our tip, or competes with
+	// our tip for the same parent; anything else is settled by a re-sync.
+	if GlobalBoltEngine == nil {
+		return blockNotJudged
+	}
+	verdict := blockSound
 	var accounting blockAccounting
-	{
-		// Transfers can only be judged against the coin set just before this
-		// block. That is known when the block sits on our tip, or competes with
-		// our tip for the same parent; anything else is settled by a re-sync.
-		if GlobalBoltEngine == nil {
-			return false
+	tipBlock := GetLatestBlockInternal()
+	_ = GlobalBoltEngine.View(func(dbTx *bbolt.Tx) error {
+		bUTXO := dbTx.Bucket(utxoBucket)
+		if bUTXO == nil {
+			verdict = blockNotJudged
+			return nil
 		}
-		tipBlock := GetLatestBlockInternal()
-		_ = GlobalBoltEngine.View(func(dbTx *bbolt.Tx) error {
-			bUTXO := dbTx.Bucket(utxoBucket)
-			if bUTXO == nil {
-				isBlockValid = false
+		// What the lookups below find that this node cannot read.
+		var damage coinDamage
+		var lookup utxoLookup
+		switch {
+		case b.Index == tipBlock.Index+1 && b.PrevHash == tipBlock.Hash:
+			lookup = bucketLookupNoting(bUTXO, &damage)
+		case b.Index == tipBlock.Index && b.PrevHash == tipBlock.PrevHash:
+			var undoneErr error
+			if lookup, undoneErr = lookupWithBlockUndoneNoting(dbTx, bUTXO, tipBlock, &damage); undoneErr != nil {
+				// Not a fault in the block: this node cannot say what
+				// its coins were before its newest block.
+				fmt.Printf("🚨 A block for the place of block #%d could not be judged: %v\n", b.Index, undoneErr)
+				verdict = blockOwnDamage
 				return nil
 			}
-			var lookup utxoLookup
+		default:
+			// A second copy of a block we already hold, arriving after the
+			// chain has moved on past it, lands here too. That is not a
+			// bad block and is not reported as one.
+			if !blockAlreadyStored(dbTx, b) {
+				fmt.Printf("🚨 CONSENSUS REJECTION: Block #%d does not attach to the local tip, so its transfers cannot be checked.\n", b.Index)
+			}
+			verdict = blockNotJudged
+			return nil
+		}
+		// In both cases above the block's parent is stored at the height below it.
+		vaultBefore, vaultErr := readVaultUnits(dbTx, b.Index-1, b.PrevHash)
+		if vaultErr != nil {
+			// The record is this node's own, of a block it holds.
+			fmt.Printf("🚨 CONSENSUS REJECTION: Block #%d: %v\n", b.Index, vaultErr)
+			verdict = blockOwnDamage
+			return nil
+		}
+		checked, _, err := ValidateBlockTransactions(b, lookup, vaultBefore)
+		if err != nil {
 			switch {
-			case b.Index == tipBlock.Index+1 && b.PrevHash == tipBlock.Hash:
-				lookup = bucketLookup(bUTXO)
-			case b.Index == tipBlock.Index && b.PrevHash == tipBlock.PrevHash:
-				var undoneErr error
-				if lookup, undoneErr = lookupWithBlockUndone(dbTx, bUTXO, tipBlock); undoneErr != nil {
-					// Not a fault in the block: this node cannot say what
-					// its coins were before its newest block.
-					fmt.Printf("🚨 A block for the place of block #%d could not be judged: %v\n", b.Index, undoneErr)
-					isBlockValid = false
-					return nil
-				}
-			default:
-				// A second copy of a block we already hold, arriving after the
-				// chain has moved on past it, lands here too. That is not a
-				// bad block and is not reported as one.
-				if !blockAlreadyStored(dbTx, b) {
-					fmt.Printf("🚨 CONSENSUS REJECTION: Block #%d does not attach to the local tip, so its transfers cannot be checked.\n", b.Index)
-				}
-				isBlockValid = false
-				return nil
-			}
-			// In both cases above the block's parent is stored at the height below it.
-			vaultBefore, vaultErr := readVaultUnits(dbTx, b.Index-1, b.PrevHash)
-			if vaultErr != nil {
-				fmt.Printf("🚨 CONSENSUS REJECTION: Block #%d: %v\n", b.Index, vaultErr)
-				isBlockValid = false
-				return nil
-			}
-			checked, _, err := ValidateBlockTransactions(b, lookup, vaultBefore)
-			if err != nil {
+			case blockAlreadyStored(dbTx, b):
 				// The same block often arrives from several peers at once. If
 				// another copy was stored between our reading the tip and
 				// opening this view, this copy is judged against a coin set
 				// that already holds its own coins and fails. That is a
 				// duplicate, not a bad block, and is not reported as one.
-				if !blockAlreadyStored(dbTx, b) {
-					fmt.Printf("🚨 CONSENSUS REJECTION: Block #%d: %v\n", b.Index, err)
-				}
-				isBlockValid = false
-				return nil
+				verdict = blockNotJudged
+			case damage.found():
+				// One of the coins the check looked up is in this node's file
+				// and cannot be read. Whatever the check then said of the
+				// block ("coin does not exist") is not to be believed.
+				fmt.Printf("🚨 Block #%d could not be checked: coin %s is in this node's own file and cannot be read. The block is not at fault: this node's database is damaged.\n", b.Index, damage.key)
+				verdict = blockOwnDamage
+			default:
+				fmt.Printf("🚨 CONSENSUS REJECTION: Block #%d: %v\n", b.Index, err)
+				verdict = broken
 			}
-			accounting = checked
 			return nil
-		})
-	}
-	if !isBlockValid {
-		return false
+		}
+		accounting = checked
+		return nil
+	})
+	if verdict != blockSound {
+		return verdict
 	}
 	// Reward check, in whole units with no tolerance.
 	if len(b.Transactions) == 0 {
-		return false
+		return broken
 	}
 	coinbaseOutputs := b.Transactions[0].Outputs
 	var totalCoinbaseUnits int64
 	for _, out := range coinbaseOutputs {
 		if out.Amount.Units() < 0 || out.Amount.Units() > MaxAmountUnits {
-			return false
+			return broken
 		}
 		totalCoinbaseUnits += out.Amount.Units()
 	}
@@ -460,7 +575,7 @@ func ValidateBlockSignatures(b Block) bool {
 	minerFeeUnits := accounting.MinerFeeUnits
 	if totalCoinbaseUnits > rewardUnits+minerFeeUnits {
 		fmt.Printf("🚨 EMISSION BLOCKED: Block pays %s, allowed %s.\n", FormatUnits(totalCoinbaseUnits), FormatUnits(rewardUnits+minerFeeUnits))
-		return false
+		return broken
 	}
-	return true
+	return blockSound
 }

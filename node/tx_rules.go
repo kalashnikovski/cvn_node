@@ -428,6 +428,35 @@ func ValidateBlockTransactions(b Block, lookup utxoLookup, vaultBeforeUnits int6
 
 // bucketLookup reads coins straight from the utxo bucket.
 func bucketLookup(bUTXO *bbolt.Bucket) utxoLookup {
+	return bucketLookupNoting(bUTXO, nil)
+}
+
+// coinDamage is what one check of a block found wrong with this node's own
+// record of a coin: the first coin that is in the file and cannot be read,
+// or is recorded with an amount no coin can have.
+type coinDamage struct {
+	key string
+}
+
+func (d *coinDamage) note(key string) {
+	if d != nil && d.key == "" {
+		d.key = key
+	}
+}
+
+// found reports whether such a coin was met.
+func (d *coinDamage) found() bool { return d != nil && d.key != "" }
+
+// bucketLookupNoting is bucketLookup that also notes, in `damage`, a coin
+// that is stored and cannot be read. What it answers about each coin is the
+// same with or without the note: a coin that cannot be read is still
+// answered as no coin, and a block that spends it is still not accepted.
+// The note is there so that whoever checks the block can tell "the block
+// spends a coin that does not exist", which is the block's fault, from "this
+// node cannot read one of its own coins", which is not (see judgeBlock).
+// Without it a node with one damaged coin refused the sound block that spent
+// it, said the block was bad, and held it against whoever sent it.
+func bucketLookupNoting(bUTXO *bbolt.Bucket, damage *coinDamage) utxoLookup {
 	return func(key string) (UTXORecord, bool) {
 		raw := bUTXO.Get([]byte(key))
 		if raw == nil {
@@ -435,7 +464,13 @@ func bucketLookup(bUTXO *bbolt.Bucket) utxoLookup {
 		}
 		var record UTXORecord
 		if json.Unmarshal(raw, &record) != nil {
+			damage.note(key)
 			return UTXORecord{}, false
+		}
+		// Every coin was checked when it was made. One that reads as having
+		// an amount no coin can have was not written that way.
+		if !coinRecordSound(record) {
+			damage.note(key)
 		}
 		return record, true
 	}
@@ -446,6 +481,12 @@ func bucketLookup(bUTXO *bbolt.Bucket) utxoLookup {
 // and coins it spent are visible again. Used to judge a competing block at
 // the same height.
 func lookupWithBlockUndone(dbTx *bbolt.Tx, bUTXO *bbolt.Bucket, applied Block) (utxoLookup, error) {
+	return lookupWithBlockUndoneNoting(dbTx, bUTXO, applied, nil)
+}
+
+// lookupWithBlockUndoneNoting is lookupWithBlockUndone that also notes a
+// coin it could not read (see bucketLookupNoting).
+func lookupWithBlockUndoneNoting(dbTx *bbolt.Tx, bUTXO *bbolt.Bucket, applied Block, damage *coinDamage) (utxoLookup, error) {
 	created := make(map[string]bool)
 	for _, tx := range applied.Transactions {
 		for outIdx := range tx.Outputs {
@@ -469,7 +510,7 @@ func lookupWithBlockUndone(dbTx *bbolt.Tx, bUTXO *bbolt.Bucket, applied Block) (
 	for _, swept := range sweptCoins {
 		restored[swept.Key] = swept.Before
 	}
-	direct := bucketLookup(bUTXO)
+	direct := bucketLookupNoting(bUTXO, damage)
 	return func(key string) (UTXORecord, bool) {
 		if record, ok := restored[key]; ok {
 			return record, true

@@ -918,6 +918,13 @@ func TriggerActiveReSyncPass() {
 	defer releaseProofHelp()
 
 	startTip := GetLatestBlockInternal()
+	if blockCheckHeldOff(startTip.Hash) {
+		// This node lately could not check or store a block on top of the
+		// one it still has on top, because of its own file, and said so.
+		// Comparing chains again now would fetch the same blocks and stop at
+		// the same place (see own_damage.go).
+		return
+	}
 	startWork, startWorkErr := chainWorkThroughChecked(atomic.LoadInt64(&localHeightState))
 	if startWorkErr != nil {
 		// A node that cannot say how much work its own chain holds does not
@@ -943,6 +950,11 @@ func TriggerActiveReSyncPass() {
 	// A source that claimed a better chain owes us one. If the pass ends
 	// with our chain no better and the fault was not ours, it is set aside.
 	blameless := false
+	// ownTrouble is set when the pass ended because a block could not be
+	// checked or stored on account of this node's own file (own_damage.go).
+	// storedFromSource is set once a block this pass fetched from the source
+	// has been stored.
+	ownTrouble, storedFromSource := false, false
 	// noBlocksCame is set when the pass ended because the source sent no
 	// blocks from a height it had reported; noBlocksFrom is that height.
 	noBlocksCame, noBlocksFrom := false, int64(0)
@@ -952,6 +964,16 @@ func TriggerActiveReSyncPass() {
 			syncDelivered.Lock()
 			syncDelivered.at[source] = time.Now()
 			syncDelivered.Unlock()
+			if storedFromSource && isWireSource(source) {
+				// A node asked down its own connection delivered blocks this
+				// node placed: its address has a good record (see
+				// peer_standing.go). Only for a block that was fetched from
+				// it and stored. That the chain grew while it had its turn
+				// is not enough: the block may have come from a neighbour
+				// meanwhile, and a good record would then cost nothing but
+				// a claim to hold a better chain.
+				noteGoodBlockFrom(strings.Trim(strings.TrimPrefix(source, wireSourcePrefix), "[]"))
+			}
 			syncExcused.Lock()
 			delete(syncExcused.at, source)
 			syncExcused.Unlock()
@@ -1033,6 +1055,16 @@ func TriggerActiveReSyncPass() {
 			log.Printf("🛑 [REORG LIMIT] %s offers a chain that parts from ours %d blocks back. This node does not replace more than %d of its own blocks, so it keeps its chain.\n", source, depth, Params.Economics.ReorgLimitBlocks)
 			return
 		}
+		if rollbackHeldOff(ancestor) {
+			// This node lately could not take its own blocks off this far
+			// down, because of its own file, and said so. What stopped it
+			// is still there, and measuring the other branch again would
+			// only end the same way (see own_damage.go). The source is not
+			// at fault.
+			StateMutex.Unlock()
+			blameless = true
+			return
+		}
 		// Switching would discard our blocks above the shared one. Do it
 		// only if the other branch proves more work than those blocks hold.
 		ourTipWork, workErr := chainWorkThroughChecked(tip.Index)
@@ -1072,6 +1104,22 @@ func TriggerActiveReSyncPass() {
 		log.Printf("⚖️ [CHAIN WORK] Switching to the branch from %s above block #%d: it proves more work than our %d block(s) there.\n", source, ancestor, tip.Index-ancestor)
 		pauseForChainChange()
 		removed = rollbackChainToHeightLocked(ancestor)
+		if len(removed) == 0 {
+			// Not one block came off. The rollback takes all of them or
+			// none, and something this node needs to undo one of its own
+			// blocks is missing or cannot be read (the line above says
+			// what). The pass used to go on from here as if the blocks were
+			// gone: it asked for the other branch's blocks, found that they
+			// did not stand on its newest block, called them not valid, set
+			// the source aside for it, and did it all again at the next
+			// pass. Now it ends here, blames nobody, and remembers.
+			StateMutex.Unlock()
+			noteRollbackRefused(ancestor)
+			sayOwnDamage("rollback", fmt.Sprintf("This node could not take its own blocks above #%d off to follow a chain with more work: a record it needs for that is missing or cannot be read (the line above says which)", ancestor))
+			blameless = true
+			log.Printf("🟩 [SYNC] Pass finished at block #%d. Nothing was changed.\n", GetLatestBlockInternal().Index)
+			return
+		}
 	}
 	StateMutex.Unlock()
 
@@ -1157,7 +1205,13 @@ func TriggerActiveReSyncPass() {
 				if block.Index != GetLatestBlockInternal().Index+1 {
 					continue
 				}
-				if !ValidateBlockSignatures(block) {
+				verdict := judgeBlock(block)
+				if verdict == blockSound && !SaveBlockToStorageInternal(block) {
+					// Found sound, with the chain held still, and yet not
+					// stored: this node's own trouble (see placeOnTipJudged).
+					verdict = blockOwnDamage
+				}
+				if verdict != blockSound {
 					// A block that fails here because this node took the very
 					// same block another way a moment ago (it was on its way
 					// from a neighbour when the pass began) is no fault of the
@@ -1165,11 +1219,20 @@ func TriggerActiveReSyncPass() {
 					if GetBlockByHeightFromDB(block.Index).Hash == block.Hash {
 						continue
 					}
-					log.Printf("⚠️ [SYNC] Block #%d from %s is not valid. Ending this pass.\n", block.Index, source)
+					if verdict == blockOwnDamage {
+						// The block could not be checked or stored because of
+						// this node's own file. The source sent nothing wrong
+						// and is not set aside for it; it used to be.
+						log.Printf("🚨 [SYNC] Block #%d from %s could not be checked or stored because of this node's own file. Ending this pass. %s is not at fault.\n", block.Index, source, source)
+						sayBlockTrouble(block)
+						ownTrouble, blameless = true, true
+					} else {
+						log.Printf("⚠️ [SYNC] Block #%d from %s is not valid. Ending this pass.\n", block.Index, source)
+					}
 					refused = true
 					break
 				}
-				SaveBlockToStorageInternal(block)
+				storedFromSource = true
 			}
 			standsOn = GetLatestBlockInternal().Hash
 			StateMutex.Unlock()
@@ -1180,13 +1243,26 @@ func TriggerActiveReSyncPass() {
 		}
 	}
 
+	putBack := true
 	if len(removed) > 0 && TotalChainWork().Cmp(startWork) < 0 {
 		// The other branch did not hold up under full checking (or the source
 		// went away), and what we have now is worse than what we gave up.
 		log.Printf("↩️ [CHAIN WORK] The new branch ended with less work than our previous chain. Restoring our %d block(s) above #%d.\n", len(removed), ancestor)
 		StateMutex.Lock()
 		restoreChainLocked(ancestor, removed)
+		putBack = GetLatestBlockInternal().Hash == tip.Hash
 		StateMutex.Unlock()
+	}
+	if ownTrouble && putBack {
+		// The wait before the next try (see blockCheckHeldOff) is counted
+		// against the block this node has on top now that the pass is over.
+		// After a switch that was begun and undone that is its own newest
+		// block again. It was first counted against whatever was on top in
+		// the middle of the switch: the wait then never applied, and the
+		// node took its own blocks off and put them back at every pass
+		// (found by two reviewers of this change). If the blocks could not
+		// be put back, nothing is held off: the next pass is what recovers.
+		noteBlockNotCheckable(GetLatestBlockInternal().Hash)
 	}
 	log.Printf("🟩 [SYNC] Pass finished at block #%d.\n", GetLatestBlockInternal().Index)
 }

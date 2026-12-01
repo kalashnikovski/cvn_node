@@ -47,6 +47,12 @@ else
   git -C "$DIR" checkout --quiet main
   git -C "$DIR" pull --ff-only
 fi
+# The script running now is the one that was on this server before the lines
+# above fetched the newest. The newest takes over from here, once, so that
+# whatever it does differently is done in this run and not only in the next.
+if [ -z "${CVN_UPDATE_SCRIPT_IS_NEWEST:-}" ]; then
+  CVN_UPDATE_SCRIPT_IS_NEWEST=1 exec bash "$DIR/deploy/update_seed.sh" "$@"
+fi
 (cd "$DIR" && GOTOOLCHAIN=auto GOFLAGS=-buildvcs=false go build -o cvn_node.new .)
 # The seed runs as a user of its own and must be able to run the program,
 # whatever this server gives new files by default.
@@ -58,6 +64,23 @@ echo "== Stopping the seed services"
 UNITS=$(systemctl list-unit-files 'cvn-seed-*.service' --state=enabled --no-legend | awk '{print $1}')
 for unit in $UNITS; do systemctl stop "$unit"; done
 mv -f "$DIR/cvn_node.new" "$DIR/cvn_node"
+
+# The memory figure a seed's program is told (install_seed.sh says what it
+# is and why) is brought up to date in the service file of a seed that was
+# set up with another figure. That one line is changed and nothing else.
+SEED_GOMEMLIMIT=250MiB
+told=""
+for unit in $UNITS; do
+  file="/etc/systemd/system/$unit"
+  if [ -f "$file" ] && grep -q '^Environment=GOMEMLIMIT=' "$file" && ! grep -qx "Environment=GOMEMLIMIT=$SEED_GOMEMLIMIT" "$file"; then
+    sed -i "s/^Environment=GOMEMLIMIT=.*/Environment=GOMEMLIMIT=$SEED_GOMEMLIMIT/" "$file"
+    echo "== $unit: the program is now told $SEED_GOMEMLIMIT of memory (it was told another figure)"
+    told=yes
+  elif [ -f "$file" ] && ! grep -q '^Environment=GOMEMLIMIT=' "$file"; then
+    echo "== $unit: its service file has no memory figure in the form install_seed.sh writes; left as it is"
+  fi
+done
+if [ -n "$told" ]; then systemctl daemon-reload; fi
 
 # A seed made by install_seed.sh keeps its database in /var/lib/cvn_seed/NETWORK.
 # An older one kept it in $DIR. The name is looked for in both places.

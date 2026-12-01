@@ -74,10 +74,34 @@ var (
 // (it takes eight connections sending 2 MB each, over and over) stops this
 // node taking large blocks from strangers for as long as they keep it up,
 // and no more than that: small blocks pass, and the seeds still deliver.
+//
+// Two things now make that harder to keep up, and narrower in what it stops
+// (see roomShare). One address holds at most one largest message's worth of
+// the strangers' room, whatever the number of connections it has. And half
+// of that room is kept for addresses with a good record, those that
+// delivered a block this node placed on its chain in the last day (see
+// peer_standing.go): whoever fills the other half with messages that lead
+// nowhere no longer stops a large block arriving from a node that has
+// delivered blocks before.
 type frameRoom struct {
 	sync.Mutex
 	most int64 // bytes
 	held int64
+	// For a room that is shared out among addresses (the strangers' room):
+	// the most one address may hold, the most that addresses without a good
+	// record may hold between them, and what each holds now. Nought means no
+	// such limit.
+	share         int64
+	newcomersMost int64
+	newcomersHeld int64
+	byAddress     map[string]int64
+}
+
+// roomTaker is where a connection counts the large message it is reading:
+// a room as a whole, or one address's share of a room.
+type roomTaker interface {
+	take(bytes int64) bool
+	give(bytes int64)
 }
 
 // take sets aside room for a message of so many bytes, or reports that
@@ -104,11 +128,107 @@ func (r *frameRoom) give(bytes int64) {
 	}
 }
 
+// takeFor is take for an address that has a share of the room. `newcomer`
+// says the address has no good record.
+func (r *frameRoom) takeFor(key string, newcomer bool, bytes int64) bool {
+	r.Lock()
+	defer r.Unlock()
+	if bytes < 0 || r.held+bytes > r.most {
+		return false
+	}
+	if r.share > 0 && r.byAddress[key]+bytes > r.share {
+		return false
+	}
+	if newcomer && r.newcomersMost > 0 && r.newcomersHeld+bytes > r.newcomersMost {
+		return false
+	}
+	r.held += bytes
+	if r.byAddress == nil {
+		r.byAddress = make(map[string]int64)
+	}
+	r.byAddress[key] += bytes
+	if newcomer {
+		r.newcomersHeld += bytes
+	}
+	return true
+}
+
+// giveFor returns room that takeFor set aside for the same address, counted
+// the same way.
+func (r *frameRoom) giveFor(key string, newcomer bool, bytes int64) {
+	if bytes <= 0 {
+		return
+	}
+	r.Lock()
+	defer r.Unlock()
+	if r.held -= bytes; r.held < 0 {
+		r.held = 0
+	}
+	if left := r.byAddress[key] - bytes; left > 0 {
+		r.byAddress[key] = left
+	} else {
+		delete(r.byAddress, key)
+	}
+	if newcomer {
+		if r.newcomersHeld -= bytes; r.newcomersHeld < 0 {
+			r.newcomersHeld = 0
+		}
+	}
+}
+
+// roomShare is one connection's use of a room that is shared out among
+// addresses. What it takes is counted against its address, together with
+// whatever the address's other connections hold.
+//
+// Whether the address has a good record is looked up when a message begins,
+// and the whole message is counted that way, so that what is given back is
+// taken off the same count it was put on. A connection reads one message at
+// a time, in one place, so a roomShare needs no lock of its own.
+type roomShare struct {
+	room     *frameRoom
+	key      string
+	held     int64
+	newcomer bool
+}
+
+func (s *roomShare) take(bytes int64) bool {
+	if s.held == 0 {
+		s.newcomer = !peerHasGoodRecord(s.key)
+	}
+	if !s.room.takeFor(s.key, s.newcomer, bytes) {
+		return false
+	}
+	s.held += bytes
+	return true
+}
+
+func (s *roomShare) give(bytes int64) {
+	if bytes > s.held {
+		bytes = s.held
+	}
+	if bytes <= 0 {
+		return
+	}
+	s.room.giveFor(s.key, s.newcomer, bytes)
+	s.held -= bytes
+}
+
 // frameCountedOverBytes is the size above which a message needs room.
 const frameCountedOverBytes = 16 << 10
 
+const (
+	// strangerShareBytes is the most of the strangers' room one address may
+	// hold. It is the largest message there can be, and must never be
+	// less: a message larger than its sender's share could not be read.
+	strangerShareBytes = MaxPayloadFrameSize
+	// newcomersRoomBytes is the most of the strangers' room that addresses
+	// without a good record may hold between them. The rest is for those
+	// with one.
+	newcomersRoomBytes = 8 << 20
+)
+
 var (
-	strangersFrameRoom = &frameRoom{most: 16 << 20}
+	strangersFrameRoom = &frameRoom{most: 16 << 20, share: strangerShareBytes, newcomersMost: newcomersRoomBytes}
 	seedsFrameRoom     = &frameRoom{most: 16 << 20}
 )
 
@@ -131,6 +251,17 @@ func frameRoomFor(host string) *frameRoom {
 	return strangersFrameRoom
 }
 
+// roomShareFor is what a connection with this address counts its large
+// messages against: the seeds' room for a seed, and for anyone else that
+// address's share of the strangers' room.
+func roomShareFor(host string) roomTaker {
+	room := frameRoomFor(host)
+	if room != strangersFrameRoom {
+		return room
+	}
+	return &roomShare{room: room, key: limitKey(host)}
+}
+
 // errNoRoomForFrame is returned by readFrameWithin for a large message that
 // was taken off the connection and not kept. The connection is still good.
 var errNoRoomForFrame = errors.New("no room for a message this large just now")
@@ -143,7 +274,7 @@ func noteFrameWithoutRoom(host string) {
 	dropped := atomic.AddInt64(&framesWithoutRoom, 1)
 	now := time.Now().Unix()
 	if last := atomic.LoadInt64(&lastSaidNoRoom); now-last >= 60 && atomic.CompareAndSwapInt64(&lastSaidNoRoom, last, now) {
-		log.Printf("⚠️ [NETWORK] A large message from %s was not kept: too many large messages are being held at once (%d not kept since this node started). The block it carried will come another way.\n", host, dropped)
+		log.Printf("⚠️ [NETWORK] A large message from %s was not kept: too many large messages are being held at once, or that address already holds its share (%d not kept since this node started). The block it carried will come another way.\n", host, dropped)
 	}
 }
 
@@ -213,6 +344,7 @@ func StartMeshNetwork() {
 	defer listener8080.Close()
 
 	StartPeerCache()
+	startRefusedPeers()
 	go runPeerDiscovery()
 	go runRelayUplinkManager()
 	SetupAutomatedPortMapping()
@@ -253,10 +385,11 @@ func StartMeshNetwork() {
 			go serveInboundConnection(conn, false)
 			continue
 		}
-		select {
-		case MaxMeshConnectionPool <- struct{}{}:
+		// When every place is taken, an address that has delivered blocks
+		// is given the place of one that has not (see takePooledPlace).
+		if takePooledPlace(conn, who) {
 			go serveInboundConnection(conn, true)
-		default:
+		} else {
 			decrementIPConnection(who)
 			conn.Close()
 		}
@@ -290,20 +423,10 @@ func decrementIPConnection(ip string) {
 	IPRegistryMutex.Unlock()
 }
 
+// flagMalformedIP counts a malformed message against an address. One can be
+// an accident of the network. Ten are not (see notePeerFault).
 func flagMalformedIP(ip string) {
-	ip = limitKey(ip)
-	IPRegistryMutex.Lock()
-	IPMalformedTrack[ip]++
-	count := IPMalformedTrack[ip]
-	IPRegistryMutex.Unlock()
-
-	// One malformed message can be an accident of the network. Ten are not.
-	if count >= 10 {
-		BlacklistMutex.Lock()
-		MaliciousIPBlacklist[ip] = time.Now().Add(5 * time.Minute)
-		log.Printf("🚫 [NETWORK] %s has sent ten malformed messages. Nothing is taken from it for 5 minutes.\n", ip)
-		BlacklistMutex.Unlock()
-	}
+	notePeerFault(ip, faultMalformedMessage, "a malformed message")
 }
 
 // limitKey is the name the limits on an address are kept by: how many
@@ -368,8 +491,10 @@ func serveInboundConnection(conn net.Conn, pooled bool) {
 	// its next block ignored by the receiver.
 	transferLimiter := GetIPRateLimiter("transfers|" + who)
 
-	// The room this connection's present message takes (see frameRoom).
-	room := frameRoomFor(remoteIP)
+	// The room this connection's present message takes (see frameRoom): a
+	// seed's from the seeds' room, anyone else's from that address's share
+	// of the strangers' room.
+	room := roomShareFor(remoteIP)
 	var held int64
 	withoutRoom := 0
 
@@ -380,7 +505,7 @@ func serveInboundConnection(conn net.Conn, pooled bool) {
 		conn.Close()
 		decrementIPConnection(who)
 		if pooled {
-			<-MaxMeshConnectionPool
+			givePooledPlaceBack(conn)
 		}
 	}()
 
@@ -417,6 +542,12 @@ func serveInboundConnection(conn net.Conn, pooled bool) {
 		if !VerifyPayloadHMAC(payloadBuffer, signature) {
 			log.Printf("🚫 [NETWORK] %s sent a message that is not signed for this network. Closing the connection.\n", remoteIP)
 			flagMalformedIP(remoteIP)
+			return
+		}
+		// An address that has been shut out since this connection was opened
+		// is heard no further on it. A refusal used to stop new connections
+		// only, and whatever was already open went on being read.
+		if peerIsBanned(remoteIP) {
 			return
 		}
 
@@ -513,7 +644,7 @@ func serveInboundConnection(conn net.Conn, pooled bool) {
 			}
 			// Only transfers that pass the full checks are stored and passed
 			// on; a transfer we already hold is not relayed again.
-			queueIncomingTransfer(incomingTx)
+			queueIncomingTransfer(incomingTx, who)
 			continue
 		}
 
@@ -546,7 +677,7 @@ func serveInboundConnection(conn net.Conn, pooled bool) {
 			// If it came without the block it stands on, the sender is asked
 			// for that one down this connection (see askForMissingParent).
 			askForMissingParent(conn, who, incomingBlock)
-			go ProcessIncomingWireBlockWithDelay(incomingBlock)
+			go processWireBlockFrom(incomingBlock, who)
 			continue
 		}
 
@@ -607,7 +738,7 @@ func readSmallFrame(conn net.Conn) (payload, signature []byte, err error) {
 // room runs out the message is taken off the connection without being kept
 // and errNoRoomForFrame is returned: the next message can be read as usual.
 // With no room given, every message is read.
-func readFrameWithin(conn net.Conn, room *frameRoom) (payload, signature []byte, held int64, err error) {
+func readFrameWithin(conn net.Conn, room roomTaker) (payload, signature []byte, held int64, err error) {
 	var header [4]byte
 	if _, err = io.ReadFull(conn, header[:]); err != nil {
 		return nil, nil, 0, err
@@ -645,7 +776,7 @@ func readFrameWithin(conn net.Conn, room *frameRoom) (payload, signature []byte,
 // the first four bytes: a stranger who states the largest size and then
 // sends nothing, or sends slowly, holds only what it has sent. On any error
 // the room taken is given back.
-func readLargePayload(conn net.Conn, room *frameRoom, length int) (payload []byte, held int64, err error) {
+func readLargePayload(conn net.Conn, room roomTaker, length int) (payload []byte, held int64, err error) {
 	piece := make([]byte, frameReadPieceBytes)
 	for len(payload) < length {
 		want := length - len(payload)
@@ -793,6 +924,10 @@ func sendToNetwork(payload, announcement string) {
 		// nobody when no connection was open (outside review, round 12,
 		// finding 12).
 		if !mayCall(address) {
+			continue
+		}
+		// Nor one that is shut out for what it sent (see peer_standing.go).
+		if host, _, splitErr := net.SplitHostPort(address); splitErr == nil && peerIsBanned(host) {
 			continue
 		}
 		if called++; called > freshCallsPerMessage {

@@ -509,28 +509,38 @@ func askNextAnnouncer(announced blockAnnouncement) {
 // let go: whoever sent it still has it, and it reaches this node again in
 // the block that carries it.
 var (
-	incomingTransfers     = make(chan Transaction, 1024)
+	incomingTransfers     = make(chan transferFrom, 1024)
 	incomingTransferStart sync.Once
 )
 
+// transferFrom is a transfer waiting to be checked, and the address it came
+// from, which is held to it if the transfer is one no node would pass on
+// (see holdSenderToTransfer).
+type transferFrom struct {
+	tx   Transaction
+	from string
+}
+
 const incomingTransferCheckers = 2
 
-func queueIncomingTransfer(tx Transaction) {
+func queueIncomingTransfer(tx Transaction, from string) {
 	incomingTransferStart.Do(func() {
 		for checker := 0; checker < incomingTransferCheckers; checker++ {
 			go func() {
 				for waiting := range incomingTransfers {
 					// Only transfers that pass the full checks are stored
 					// and passed on; one already held is not passed on again.
-					if AdmitTransactionToMempool(waiting) == nil {
-						BroadcastNewTransaction(waiting)
+					if err := AdmitTransactionToMempool(waiting.tx); err == nil {
+						BroadcastNewTransaction(waiting.tx)
+					} else {
+						holdSenderToTransfer(waiting.from, waiting.tx, err)
 					}
 				}
 			}()
 		}
 	})
 	select {
-	case incomingTransfers <- tx:
+	case incomingTransfers <- transferFrom{tx: tx, from: from}:
 	default:
 	}
 }
@@ -547,6 +557,12 @@ func queueIncomingTransfer(tx Transaction) {
 // has run out, and is then placed in the ordinary way. It reports whether it
 // took the block.
 func placeAfterItsParent(block Block) bool {
+	return placeAfterItsParentFrom(block, "")
+}
+
+// placeAfterItsParentFrom is placeAfterItsParent for a block whose sender is
+// known (see processWireBlockFrom).
+func placeAfterItsParentFrom(block Block, from string) bool {
 	blockRelay.Lock()
 	fetch, pending := blockRelay.fetching[block.PrevHash]
 	var asked time.Time
@@ -599,7 +615,7 @@ func placeAfterItsParent(block Block) bool {
 			blockRelay.keptInAll--
 		}
 		blockRelay.Unlock()
-		placeWireBlock(block)
+		placeWireBlock(block, from)
 	})
 	return true
 }

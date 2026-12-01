@@ -213,10 +213,26 @@ func TestABurstOfTransfersDoesNotCrowdOutABlock(t *testing.T) {
 	near, far := connectedPair(t)
 	go serveInboundConnection(far, false)
 
-	// Far more transfers than one address is allowed in a burst. They are
-	// not valid transfers, which costs the sender nothing here.
+	// Far more transfers than one address is allowed in a burst. Each is
+	// sound in itself and spends a coin this node does not hold, which any
+	// honest node may send and which is held against nobody. (This test used
+	// to send transfers that were not transfers at all. Those now cost their
+	// sender points, and five of them get it refused: see
+	// peer_standing_test.go.)
+	privateKey, publicKey, _, err := GenerateKeyPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	transfer, err := BuildSignedTransfer(privateKey, publicKey, testAddress("someone"), cvn("10"), cvn("0.5"), []SpendableCoin{{TxID: "TX_A", Index: 0, Amount: UnitsAmount(cvn("50"))}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := CheckTransferStandalone(transfer); err != nil {
+		t.Fatalf("set-up: the transfer is not sound in itself: %v", err)
+	}
+	encoded, _ := json.Marshal(transfer)
 	for i := 0; i < 300; i++ {
-		writeFrame(near, `TX_BROADCAST:{"tx_id":"none"}`)
+		writeFrame(near, "TX_BROADCAST:"+string(encoded))
 	}
 	writeFrame(near, "RELAY_FEATURES:"+relayFeatureAnnounce)
 	if got, ok := readRelayFrame(t, near, 3*time.Second); !ok || got != "RELAY_FEATURES:"+relayFeatureAnnounce {

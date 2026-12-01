@@ -256,8 +256,14 @@ RestartSec=10
 # A seed needs little; this stops a fault from taking the whole server down.
 MemoryMax=800M
 # The program is told a lower figure, so that it tidies its memory harder as
-# it nears the limit and is not stopped by it.
-Environment=GOMEMLIMIT=600MiB
+# it nears the limit and is not stopped by it. That figure covers only the
+# memory the program's own housekeeping counts. The two engines that check
+# proofs of work, 256 MB each, are outside it, so there must be room for
+# both beside it: 250 + 512 = 762 of the 800. (The figure was 600. With the
+# engines that came to 1,112, and the limit above would have stopped the
+# seed long before the program began to tidy.) update_seed.sh brings a seed
+# set up with the older figure to this one.
+Environment=GOMEMLIMIT=250MiB
 LimitNOFILE=65536
 # The node listens to strangers. It may write in its own folder and nowhere
 # else, and can never become another user.
