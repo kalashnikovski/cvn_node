@@ -59,6 +59,19 @@ jobs:
             echo "::notice title=$name::SHA-256 $sum"
           done < "$RUNNER_TEMP/packages/SHA256SUMS_RIG_PACKAGES"
 
+      # The page for miners prints the sums of the published packages. They
+      # must be the sums of what this source builds: a change to anything
+      # that goes into a package, without a new revision and new sums on the
+      # page, stops here.
+      - name: The page gives the sums of what was built
+        run: |
+          while read -r sum name; do
+            if ! grep -q -F "$sum  $name" deploy/rigs/README.md; then
+              echo "::error title=Rig packages::deploy/rigs/README.md does not give $sum for $name"
+              exit 1
+            fi
+          done < "$RUNNER_TEMP/packages/SHA256SUMS_RIG_PACKAGES"
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: cvn-rig-packages

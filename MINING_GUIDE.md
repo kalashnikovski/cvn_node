@@ -15,7 +15,9 @@ Sections 1 to 4 are about mining by yourself, with your own node. Section 5 is a
 
 Both pay the same address, show the same dashboard and follow the same rules; the fast miner is roughly a tenth quicker. You start mining the same way with either: the CVN program uses the fast miner when it finds it and its own miner when it does not.
 
-If you write mining software yourself, the exact settings, the messages and values to test against are in [MINING_SOFTWARE.md](MINING_SOFTWARE.md).
+If you write mining software yourself, the exact settings, the messages and values to test against are in [MINING_SOFTWARE.md](https://github.com/kalashnikovski/cvn_node/blob/main/MINING_SOFTWARE.md).
+
+If your machines run a rig system, HiveOS or mmpOS, there is a ready package of the fast miner for each, with the fields to fill in: [the page on rig systems](https://github.com/kalashnikovski/cvn_node/blob/main/deploy/rigs/README.md). Nobody has yet tried them on a real rig.
 
 ### Using the fast miner
 

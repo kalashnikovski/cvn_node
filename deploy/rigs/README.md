@@ -2,7 +2,7 @@
 
 Many miners do not start mining programs by hand. They run a rig system, such as HiveOS or mmpOS, and tell it which miner to fetch and how to start it. This folder holds what those two systems need to run the CVN edition of XMRig, and the script that packs it.
 
-**Status.** The packages are not published yet, so the addresses below do not work yet. The scripts are tested with a stand-in for the miner. Nobody has run them on a real rig. If you try one, please say what happened, on the project's [Discord server](https://discord.gg/7YZwyjnAvF) or in an issue.
+**Status.** The packages are published with the miner's release `cvn-6.26.0-2`, and the addresses below work. The scripts are tested with a stand-in for the miner and were read against HiveOS's own scripts. Nobody has yet run them on a real rig. If you try one, please say what happened, on the project's [Discord server](https://discord.gg/7YZwyjnAvF) or in an issue.
 
 ## Before you start
 
@@ -73,7 +73,13 @@ Unpack the miner's own Linux download from https://github.com/kalashnikovski/cvn
 
 Each package holds the miner exactly as the project published it, and a few short scripts. Two ways to check one:
 
-- Compare its SHA-256 sum with the file `SHA256SUMS_RIG_PACKAGES` in the same release: `sha256sum xmrig_cvn-6.26.0_2r1.tar.gz`.
+- Compare its SHA-256 sum with the file `SHA256SUMS_RIG_PACKAGES` in the same release: `sha256sum xmrig_cvn-6.26.0_2r1.tar.gz`. For revision `r1` that file reads:
+
+  ```
+  fa73b3f91dfd980ec84d983d6cfcbd40ec281d6298eb15b71df1656920a2f393  xmrig_cvn-6.26.0_2r1.tar.gz
+  c374d5b33f7b5b6568886ed17690b0681f2b9abbee96e5abca1c74fc82aa4ad8  xmrig_cvn-6.26.0_2r1_mmpos.tar.gz
+  ```
+
 - Build it again and compare. On Linux, with this repository fetched: `bash deploy/rigs/build_rig_packages.sh`. It fetches the miner, checks its sum against the one written in the script, which it first holds to the one in [MINING_GUIDE.md](../../MINING_GUIDE.md), and packs. The result is the same, byte for byte, as the published package.
 
 ## What is here
