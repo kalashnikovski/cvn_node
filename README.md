@@ -65,6 +65,10 @@ For an exchange, or any service that takes CVN in and pays it out for others: [E
 
 For authors of mining software and pools: [MINING_SOFTWARE.md](MINING_SOFTWARE.md) gives CVN's RandomX settings, what a miner is sent and what it sends back, and values to test against.
 
+For anyone writing a guide or making a video about CVN: [FOR_WRITERS.md](FOR_WRITERS.md) has the facts in one place, plain steps to start mining, and the mistakes that are easiest to make.
+
+How much warning miners, pools and exchanges get before a release that changes a rule, and where it is announced: [UPGRADES.md](UPGRADES.md).
+
 ### The wallet
 
 While the miner runs in one terminal, open another:

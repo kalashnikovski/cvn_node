@@ -55,7 +55,7 @@ Someone who wants to host a seed runs a public node for at least four weeks firs
 - **A rented server with a fixed address.** Not a home connection: the address is published in the program.
 - **Installed from a tagged release.** With `deploy/install_seed.sh` and the release's tag (`CVN_VERSION=TAG`), not from the newest source.
 - **It does not mine.**
-- **Kept up to date.** Updated within 7 days of a release, and always before a height at which a rule changes.
+- **Kept up to date.** Updated within 7 days of a release, and always before a height at which a rule changes ([UPGRADES.md](UPGRADES.md) says how such a change is announced).
 - **The host can be reached.** On the project's Discord or on GitHub, and answers within 7 days.
 - **The addresses it sees stay with it.** The host does not keep, publish or pass on the addresses of the nodes that connect to the seed.
 - **Named in public.** By name, or by a handle people know, with the place the server is in. This page lists every seed and who runs it.
