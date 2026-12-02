@@ -61,6 +61,8 @@ A one-time system setting (large pages) makes mining about a quarter faster, and
 
 To mine at a pool and not by yourself, see section 5 of the same guide. A pool is this program with one more option, and anyone may run one: [POOL_GUIDE.md](POOL_GUIDE.md).
 
+For an exchange, or any service that takes CVN in and pays it out for others: [EXCHANGE_GUIDE.md](EXCHANGE_GUIDE.md) says how to make and check addresses, see deposits, know when one is final and send withdrawals, with a working example in `exchange_example.py`.
+
 ### The wallet
 
 While the miner runs in one terminal, open another:
