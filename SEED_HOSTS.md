@@ -26,6 +26,8 @@ A server set up with the project's installer and not on that list is a public no
 | Amsterdam, Netherlands | `95.179.179.191` | the maintainer |
 | Mumbai, India | `65.20.67.25` | the maintainer |
 
+All six are servers rented from Vultr.
+
 What each one holds at this moment is shown at https://covenantstandard.online/explorer/.
 
 ## 3. What a seed is trusted with
@@ -57,7 +59,7 @@ Someone who wants to host a seed runs a public node for at least four weeks firs
 - **The host can be reached.** On the project's Discord or on GitHub, and answers within 7 days.
 - **The addresses it sees stay with it.** The host does not keep, publish or pass on the addresses of the nodes that connect to the seed.
 - **Named in public.** By name, or by a handle people know, with the place the server is in. This page lists every seed and who runs it.
-- **One seed for each host.** In a different hosting company and a different country from the seeds already on the list. The maintainer will say which companies those are.
+- **One seed for each host.** In a different hosting company and a different country from the seeds already on the list. Today that means not Vultr, and not one of the five countries in section 2.
 
 Nobody is paid to host a seed. The project has no funds, and a seed does not mine.
 
