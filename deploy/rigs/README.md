@@ -1,0 +1,100 @@
+# Mining CVN from a rig system
+
+Many miners do not start mining programs by hand. They run a rig system, such as HiveOS or mmpOS, and tell it which miner to fetch and how to start it. This folder holds what those two systems need to run the CVN edition of XMRig, and the script that packs it.
+
+**Status.** The packages are not published yet, so the addresses below do not work yet. The scripts are tested with a stand-in for the miner. Nobody has run them on a real rig. If you try one, please say what happened, on the project's [Discord server](https://discord.gg/7YZwyjnAvF) or in an issue.
+
+## Before you start
+
+- **CVN is mined on processors.** Graphics cards do not help.
+- **You need a CVN address.** The wallet makes one; see the [Installation Guide](../../Installation_Guide.md).
+- **You need somewhere to mine at.** A pool's name and port, or a CVN node of your own started with `--mining-listen 0.0.0.0`, which lets other machines on your network fetch work from it. The port is 18083 on the CVN Testnet and 28083 on the development network.
+- **About 2.3 GB of free memory** on the rig, to mine at full speed.
+- **Only this miner works.** The standard XMRig computes a different RandomX and cannot mine CVN.
+
+## HiveOS
+
+In a flight sheet, choose the miner **Custom** and open **Setup Miner Config**:
+
+| Field | Value |
+|---|---|
+| Miner name | `xmrig_cvn`. HiveOS fills it in from the installation URL |
+| Installation URL | `https://github.com/kalashnikovski/cvn-xmrig/releases/download/cvn-6.26.0-2/xmrig_cvn-6.26.0_2.tar.gz` |
+| Hash algorithm | Leave it empty if HiveOS lets you, or choose `randomx`. It is a label in HiveOS; the miner does not use it |
+| Wallet and worker template | `%WAL%.%WORKER_NAME%`, or `%WAL%` alone |
+| Pool URL | The pool's name and port, for example `pool.example.org:18083` |
+| Pass | `x`, or leave it empty |
+| Extra config arguments | Empty, or options of XMRig set apart by spaces, for example `-t 8` to use eight threads |
+
+The flight sheet's wallet is your CVN address. A worker's name after a dot is allowed: the pool pays the address and ignores the rest.
+
+HiveOS takes the miner's name and version from the file name, so the installation URL must be the one above, unchanged.
+
+The miner's log is on its screen (`miner` on the rig) and in `/var/log/miner/xmrig_cvn/xmrig_cvn.log`. The options it was started with are in `/hive/miners/custom/xmrig_cvn/xmrig_cvn.conf`.
+
+## mmpOS
+
+Make a miner profile with the miner **custom**:
+
+| Field | Value |
+|---|---|
+| Custom miner URL | `https://github.com/kalashnikovski/cvn-xmrig/releases/download/cvn-6.26.0-2/xmrig_cvn-6.26.0_2_mmpos.tar.gz` |
+| Command line | `./mmp-launch.sh --pool pool.example.org:18083 --user YOUR_CVN_ADDRESS` |
+| Platforms | the processor ones |
+
+Options of XMRig may follow on the same line, for example `-t 8`.
+
+Where mmpOS fills in a profile's pool and wallet, the command line can be written with its placeholders instead:
+
+```
+./mmp-launch.sh --pool %pool_server%:%pool_port% --user %user% --password %password% --api-port %api_port%
+```
+
+If a placeholder is not filled in, the miner is not started and its log says which value is missing. Then write the value itself, as in the table.
+
+## RaveOS
+
+There is no package for RaveOS. Its help page says it does not support mining on processors, and its rules for a custom miner name only graphics cards. A CVN package there would have to take a graphics card's place and report the processor's speed under that card's name. If RaveOS adds processor mining, a package can follow.
+
+## A Linux rig with no rig system
+
+Unpack the miner's own Linux download from https://github.com/kalashnikovski/cvn-xmrig/releases and start it:
+
+```bash
+./xmrig -o pool.example.org:18083 -u YOUR_CVN_ADDRESS -a rx/0 --keepalive
+```
+
+## Checking a package
+
+Each package holds the miner exactly as the project published it, and a few short scripts. Two ways to check one:
+
+- Compare its SHA-256 sum with the file `SHA256SUMS_RIG_PACKAGES` in the same release: `sha256sum xmrig_cvn-6.26.0_2.tar.gz`.
+- Build it again and compare. On Linux, with this repository fetched: `bash deploy/rigs/build_rig_packages.sh`. It fetches the miner, checks its sum against the one in [MINING_GUIDE.md](../../MINING_GUIDE.md), and packs. The result is the same, byte for byte, as the published package.
+
+## What is here
+
+| File | What it does |
+|---|---|
+| `hiveos/h-manifest.conf` | Tells HiveOS the miner's name, version, options file and log |
+| `hiveos/h-config.sh` | Turns a flight sheet into the miner's options |
+| `hiveos/h-run.sh` | Starts the miner with them |
+| `hiveos/h-stats.sh` | Tells HiveOS the miner's speed and shares |
+| `mmpos/mmp-external.conf` | Tells mmpOS the miner's name and version |
+| `mmpos/mmp-launch.sh` | Starts the miner from a command line |
+| `mmpos/mmp-stats.sh` | Tells mmpOS the miner's speed and shares |
+| `PACKAGE_README.md` | Goes into each package: what it is and where its source is |
+| `build_rig_packages.sh` | Fetches the miner, checks it, and packs both packages |
+| `test_rig_packages.sh` | Tests all of the above with a stand-in for the miner |
+| `testdata/` | Two answers written after the miner's own, for the tests |
+
+The miner is always started with `-a rx/0 --donate-level 0 --keepalive`, and answers questions about its speed on the rig itself only (`127.0.0.1`, port 60170 unless mmpOS gives another).
+
+The workflow `.github/workflows/rigs.yml` runs the tests and builds the packages twice on GitHub's machine, to show that two builds give the same bytes. It packs the miner and never starts it: nothing is mined there.
+
+## Not checked
+
+- **No real rig.** Neither package has been installed on HiveOS or mmpOS.
+- **The two speed scripts have never asked a running miner.** They are tested against an answer written from the miner's source code, which names the same fields HiveOS's own script for XMRig reads.
+- **mmpOS.** Its FAQ gives the form of the speed report, and `mmp-stats.sh` follows it. How a package is laid out, the settings file and the placeholders are taken from packages other projects publish for mmpOS, not from mmpOS's own words.
+- **HiveOS's "Hash algorithm" field.** Whether it may be left empty was not tried.
+- **RaveOS.** Its help page could not be opened on the day this was written; what it says was read from a search result dated February 2025.

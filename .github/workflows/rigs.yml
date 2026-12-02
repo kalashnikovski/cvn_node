@@ -1,0 +1,76 @@
+name: Rig packages
+
+# Tests the scripts that let HiveOS and mmpOS run the CVN edition of XMRig,
+# and builds the two packages from the miner exactly as it was published.
+#
+# The miner is packed here and never started: nothing is mined on GitHub's
+# machines.
+#
+# The packages are kept with the run as "cvn-rig-packages". Their SHA-256
+# sums are also written as notes on the run, which anyone can read.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["deploy/rigs/**", ".github/workflows/rigs.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  packages:
+    name: Test and build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # With a stand-in for the miner. RIG_TESTS_ALL makes a test that could
+      # not be run count as a failure. A failing test is also written as a
+      # note on the run, because a run's log can be read only by someone
+      # signed in.
+      - name: Each script does what its rig system asks
+        run: |
+          RIG_TESTS_ALL=1 bash deploy/rigs/test_rig_packages.sh | tee "$RUNNER_TEMP/tests.txt"
+          status=${PIPESTATUS[0]}
+          grep -A 2 '^FAIL' "$RUNNER_TEMP/tests.txt" | while read -r line; do
+            echo "::error title=Rig tests::$line"
+          done
+          exit "$status"
+
+      # The script checks the miner's SHA-256 sum before it packs anything,
+      # and checks each package after it is packed.
+      - name: Build the packages from the published miner
+        run: bash deploy/rigs/build_rig_packages.sh "$RUNNER_TEMP/packages"
+
+      - name: A second build gives the same bytes
+        run: |
+          bash deploy/rigs/build_rig_packages.sh "$RUNNER_TEMP/again"
+          for file in "$RUNNER_TEMP"/packages/*; do
+            cmp "$file" "$RUNNER_TEMP/again/$(basename "$file")"
+          done
+
+      - name: Say what was built
+        run: |
+          while read -r sum name; do
+            echo "::notice title=$name::SHA-256 $sum"
+          done < "$RUNNER_TEMP/packages/SHA256SUMS_RIG_PACKAGES"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cvn-rig-packages
+          path: ${{ runner.temp }}/packages
+          if-no-files-found: error
+
+      # Last, so that a remark about style does not keep the packages from
+      # being built. What it finds is written as notes on the run.
+      - name: The shell scripts pass shellcheck
+        run: |
+          scripts="deploy/rigs/*.sh deploy/rigs/hiveos/*.sh deploy/rigs/mmpos/*.sh"
+          # shellcheck disable=SC2086
+          if ! shellcheck --external-sources --severity=warning $scripts; then
+            shellcheck --external-sources --severity=warning --format=gcc $scripts | while read -r line; do
+              echo "::error title=shellcheck::$line"
+            done
+            exit 1
+          fi

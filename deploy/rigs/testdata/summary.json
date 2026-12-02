@@ -1,0 +1,43 @@
+{
+  "id": "0123456789abcdef",
+  "worker_id": "rig1",
+  "uptime": 1234,
+  "restricted": true,
+  "version": "6.26.0",
+  "kind": "miner",
+  "ua": "XMRig-CVN/6.26.0 (Linux x86_64) libuv/1.51.0 gcc/11.4.0",
+  "algo": "rx/0",
+  "hashrate": {
+    "total": [17900, 17850.5, 17820.25],
+    "highest": 18002.3,
+    "threads": [
+      [1118.7, 1115.2, 1113.9]
+    ]
+  },
+  "results": {
+    "diff_current": 50000,
+    "shares_good": 41,
+    "shares_total": 43,
+    "avg_time": 28,
+    "avg_time_ms": 28102,
+    "hashes_total": 2050000,
+    "best": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+  },
+  "connection": {
+    "pool": "pool.example.org:18083",
+    "ip": "203.0.113.7",
+    "uptime": 1200,
+    "uptime_ms": 1200345,
+    "ping": 41,
+    "failures": 0,
+    "tls": null,
+    "tls-fingerprint": null,
+    "algo": "rx/0",
+    "diff": 50000,
+    "accepted": 41,
+    "rejected": 2,
+    "avg_time": 28,
+    "avg_time_ms": 28102,
+    "hashes_total": 2050000
+  }
+}
