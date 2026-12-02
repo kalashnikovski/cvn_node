@@ -15,6 +15,8 @@ Sections 1 to 4 are about mining by yourself, with your own node. Section 5 is a
 
 Both pay the same address, show the same dashboard and follow the same rules; the fast miner is roughly a tenth quicker. You start mining the same way with either: the CVN program uses the fast miner when it finds it and its own miner when it does not.
 
+If you write mining software yourself, the exact settings, the messages and values to test against are in [MINING_SOFTWARE.md](MINING_SOFTWARE.md).
+
 ### Using the fast miner
 
 There is nothing to type and no file to edit. You download one folder, put it inside your CVN folder, and start the miner the way you always do.

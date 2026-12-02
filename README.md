@@ -63,6 +63,8 @@ To mine at a pool and not by yourself, see section 5 of the same guide. A pool i
 
 For an exchange, or any service that takes CVN in and pays it out for others: [EXCHANGE_GUIDE.md](EXCHANGE_GUIDE.md) says how to make and check addresses, see deposits, know when one is final and send withdrawals, with a working example in `exchange_example.py`.
 
+For authors of mining software and pools: [MINING_SOFTWARE.md](MINING_SOFTWARE.md) gives CVN's RandomX settings, what a miner is sent and what it sends back, and values to test against.
+
 ### The wallet
 
 While the miner runs in one terminal, open another:
@@ -88,7 +90,7 @@ A miner receives a separate coin for every block won, and one transfer can spend
 
 These are the CVN Testnet's ports. On `devnet` they are 28080, 28081, 28082 and 28083.
 
-Seed nodes (all run by the project's maintainer; they are where a new node looks first, they have no say over the rules, and none of them mines): Singapore `207.148.67.11`, Atlanta `64.177.44.185`, Los Angeles `149.28.69.173`, Toronto `149.248.54.9`, Amsterdam `95.179.179.191`, Mumbai `65.20.67.25`.
+Seed nodes (all run by the project's maintainer; they are where a new node looks first, they have no say over the rules, and none of them mines): Singapore `207.148.67.11`, Atlanta `64.177.44.185`, Los Angeles `149.28.69.173`, Toronto `149.248.54.9`, Amsterdam `95.179.179.191`, Mumbai `65.20.67.25`. What a seed is trusted with, and what is asked of anyone else who wants to host one, is in [SEED_HOSTS.md](SEED_HOSTS.md).
 
 Any node answers these in a browser:
 
