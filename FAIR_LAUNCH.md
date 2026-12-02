@@ -74,13 +74,13 @@ So with a thousand times the expected power, the first hour holds about 110 bloc
 
 ## 5. What the maintainer will do
 
-From the README, by the person who wrote this software and runs its seed nodes:
+From the README, by the person who designed this software, wrote it with AI, and runs its seed nodes:
 
-- I will mine from the first block, like anyone else, with one home computer (a 16-core desktop processor) running the programs published here.
-- Its mining address will be published before the start, so that anyone can see what it earned.
-- The computer I mine with is not a seed and has no better place on the network than yours.
+- I will mine from the first block, like anyone else, with the programs published here. At the start that is one home computer (a 16-core desktop processor). I may add machines later.
+- Every address I mine to will be published before it is used, so that anyone can see what I earned.
+- No machine I mine with is a seed, and none has a better place on the network than yours.
 
-**Check it.** Run the script with `--address` and that address. It reports what the address was paid and what share of the blocks that is.
+**Check it.** Run the script with `--address` and each such address. It reports what the address was paid and what share of the blocks that is.
 
 ## 6. What this does not promise
 

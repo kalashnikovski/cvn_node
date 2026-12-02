@@ -117,4 +117,5 @@ No coin was set aside for anyone, so there are none to give to writers, and nobo
 - Mining: [MINING_GUIDE.md](MINING_GUIDE.md)
 - Who runs the seed nodes, and what they can and cannot do: [SEED_HOSTS.md](SEED_HOSTS.md)
 - How a change to the rules would be announced: [UPGRADES.md](UPGRADES.md)
+- The questions a sceptic would ask, and who is behind the project: [HARD_QUESTIONS.md](HARD_QUESTIONS.md)
 - A question none of these answers: the project's [Discord server](https://discord.gg/7YZwyjnAvF)

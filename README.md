@@ -104,14 +104,16 @@ Any node answers these in a browser:
 
 ## Fair launch statement
 
-From the maintainer, who wrote this software and runs its seed nodes:
+From the maintainer, who designed this software, wrote it with AI, and runs its seed nodes:
 
 - **No coins have been sold, promised or set aside** for anyone, by any arrangement, and none will be. The first block pays nothing. Every coin there will ever be is paid by the rules to whoever mines a block.
 - **Coins on the test networks carry over to nothing.** The CVN Testnet and `devnet` are for testing, as was the first test network (`testnet-1`, now retired). Their coins have no value and no claim on any later network, which will start from zero for everyone.
-- **I will mine from the first block, like anyone else,** with one home computer (a 16-core desktop processor) running the programs published here. Its mining address will be published before the start, so that anyone can see what it earned.
-- **The seed nodes do not mine.** They are rented servers that keep the chain and pass blocks on. The computer I mine with is not a seed and has no better place on the network than yours.
+- **I will mine from the first block, like anyone else,** with the programs published here. At the start that is one home computer (a 16-core desktop processor). I may add machines later. Every address I mine to will be published before it is used, so that anyone can see what I earned.
+- **The seed nodes do not mine.** They are rented servers that keep the chain and pass blocks on. No machine I mine with is a seed, and none has a better place on the network than yours.
 - **I will run a mining pool that anyone may use. It takes no fee, and its blocks pay the miners themselves.** It is the published program with one option added, on a rented server that does nothing else. The reward of every block it finds is paid, in that block, to the machines that worked for it, by the work each did. Those coins never pass through the pool. Only parts too small for a block, or beyond the fifty a block has room for, go to the pool's address, and are paid on from there; what it found, what its blocks paid and what it paid can be checked on its page and on the chain. Its address will be published before the start, like my own. Nobody has to use it: mining by yourself works as it always has, and anyone can run a pool of their own with the same program.
 - **The start is announced in advance** as a Bitcoin block height fixed in a tagged release of this software, together with the packages, their SHA-256 sums and the source of the faster miner, so that everybody has the same programs and nobody can begin early. How that works, and how to check it afterwards, is in section 11 of the [design paper](WHITEPAPER.md).
+
+The questions a sceptic would ask, each with a straight answer, are in [HARD_QUESTIONS.md](HARD_QUESTIONS.md).
 
 How anyone can check each of these for themselves, with a script that checks a running node, is in [FAIR_LAUNCH.md](FAIR_LAUNCH.md). What reviewers found when they tested these claims against the code, and what was done about it, is recorded in [audit/FINDINGS_FAIR_LAUNCH.md](audit/FINDINGS_FAIR_LAUNCH.md).
 
