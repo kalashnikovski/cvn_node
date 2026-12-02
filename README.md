@@ -1,8 +1,12 @@
 # Covenant Standard (CVN)
 
+<img src="site/logo.png" alt="Covenant Standard" width="96">
+
 Covenant Standard is a proof-of-work blockchain written from scratch in Go. It is built for fair, open mining on ordinary home computers: no pre-mine, no founder allocation, no investor sale.
 
 Website: https://covenantstandard.online. The seed nodes, what each holds, and their block explorers: https://covenantstandard.online/explorer/.
+
+The project has two accounts and no others: [@CVNStandard](https://x.com/CVNStandard) on X, and a [Discord server](https://discord.gg/7YZwyjnAvF) for questions and for people testing. It sends no email.
 
 > **Status: before the public test.** The CVN Testnet, the public test of the launch rules, has not started yet. Its start will be announced as a Bitcoin block height, and everyone begins from zero at that block. Until then the rules are being rehearsed on a development network (`devnet`), which is joined by invitation ([Installation_Guide.md](Installation_Guide.md), section 7). The first test network (`testnet-1`) has been retired. The development network was started afresh on 27 November 2026, and the coins on it from before are gone. Coins on all of these have no value. Mine to help test, not to accumulate.
 
@@ -101,7 +105,7 @@ From the maintainer, who wrote this software and runs its seed nodes:
 - **I will run a mining pool that anyone may use. It takes no fee, and its blocks pay the miners themselves.** It is the published program with one option added, on a rented server that does nothing else. The reward of every block it finds is paid, in that block, to the machines that worked for it, by the work each did. Those coins never pass through the pool. Only parts too small for a block, or beyond the fifty a block has room for, go to the pool's address, and are paid on from there; what it found, what its blocks paid and what it paid can be checked on its page and on the chain. Its address will be published before the start, like my own. Nobody has to use it: mining by yourself works as it always has, and anyone can run a pool of their own with the same program.
 - **The start is announced in advance** as a Bitcoin block height fixed in a tagged release of this software, together with the packages, their SHA-256 sums and the source of the faster miner, so that everybody has the same programs and nobody can begin early. How that works, and how to check it afterwards, is in section 11 of the [design paper](WHITEPAPER.md).
 
-What reviewers found when they tested these claims against the code, and what was done about it, is recorded in [audit/FINDINGS_FAIR_LAUNCH.md](audit/FINDINGS_FAIR_LAUNCH.md).
+How anyone can check each of these for themselves, with a script that checks a running node, is in [FAIR_LAUNCH.md](FAIR_LAUNCH.md). What reviewers found when they tested these claims against the code, and what was done about it, is recorded in [audit/FINDINGS_FAIR_LAUNCH.md](audit/FINDINGS_FAIR_LAUNCH.md).
 
 ## Design in brief
 

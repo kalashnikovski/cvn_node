@@ -37,6 +37,7 @@ header.top .wrap {
   padding-top: 18px; padding-bottom: 14px;
 }
 .name { font-size: 20px; font-weight: bold; color: var(--ink); text-decoration: none; }
+.name .mark { height: 28px; width: auto; vertical-align: -7px; margin-right: 10px; border-radius: 6px; }
 nav a { margin-right: 18px; white-space: nowrap; }
 nav a:last-child { margin-right: 0; }
 a { color: var(--accent); }
