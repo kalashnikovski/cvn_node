@@ -205,10 +205,31 @@ func TestMiningBlobLayout(t *testing.T) {
 	if blob[39] != 1 || blob[40] != 2 || blob[41] != 3 || blob[42] != 4 {
 		t.Errorf("the nonce must sit at byte 39, lowest byte first: %x", blob[39:])
 	}
-	// A nonce that does not fit in four bytes can never be valid.
+	// A nonce that does not fit in four bytes can never be valid. The check
+	// is asked at the lowest difficulty this height allows. Asked below it,
+	// the block is refused for its difficulty and its nonce is never looked
+	// at, which is what this test used to do (it asked at a difficulty of 1).
+	//
+	// The key block is given as a text that is not an identifier. A block
+	// that gets past the checks of difficulty and nonce stops there, with no
+	// RandomX engine made, and comes back as not checked. A block refused
+	// for its nonce comes back as checked, and not valid.
+	lowest := int(minDifficultyAt(block.Index))
+	if powAlgorithmAt(block.Index) != PowRandomX || lowest <= 1 {
+		t.Fatalf("set-up: block %d should be mined with RandomX at a lowest difficulty above 1; it has %s and %d", block.Index, powAlgorithmAt(block.Index), lowest)
+	}
+	const noKeyBlock = "not an identifier"
+	block.Nonce = powNonceLimit - 1
+	block.Hash = CalculateHash(block)
+	if valid, checked := blockProofJudged(block, lowest, noKeyBlock); valid || checked {
+		t.Fatalf("set-up: the widest nonce that fits should pass the checks of difficulty and nonce and stop at the key block, not checked; valid=%v checked=%v", valid, checked)
+	}
 	block.Nonce = powNonceLimit
 	block.Hash = CalculateHash(block)
-	if BlockProofValid(block, 1) {
+	if valid, checked := blockProofJudged(block, lowest, noKeyBlock); valid || !checked {
+		t.Errorf("a nonce one too wide for four bytes should be refused outright, before any key block is looked for; valid=%v checked=%v", valid, checked)
+	}
+	if BlockProofValid(block, lowest) {
 		t.Error("a nonce wider than four bytes was accepted")
 	}
 }

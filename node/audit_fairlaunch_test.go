@@ -531,12 +531,43 @@ func TestDatesFromBeforeTheLaunchBuyNothing(t *testing.T) {
 // passed off as the anchor. A release that names a height must name that
 // date too.
 func TestAScheduledNetworkNamesItsEarliestDate(t *testing.T) {
-	for _, network := range []ChainParams{cvnTestnetParams, devnetParams} {
+	// check reports what is wrong with the way a network names its start.
+	check := func(network ChainParams, report func(format string, args ...any)) {
 		if network.Anchor.BitcoinHeight > 0 && network.Anchor.NotBefore <= 0 {
-			t.Errorf("%s names Bitcoin block %d as its start and no earliest date (Anchor.NotBefore)", network.Name, network.Anchor.BitcoinHeight)
+			report("%s names Bitcoin block %d as its start and no earliest date (Anchor.NotBefore)", network.Name, network.Anchor.BitcoinHeight)
 		}
 		if network.Anchor.BitcoinHeight > 0 && network.Anchor.Unscheduled {
-			t.Errorf("%s names a Bitcoin height and is still marked unscheduled", network.Name)
+			report("%s names a Bitcoin height and is still marked unscheduled", network.Name)
+		}
+	}
+	for _, network := range []ChainParams{cvnTestnetParams, devnetParams} {
+		check(network, t.Errorf)
+	}
+
+	// No network names a Bitcoin height yet, so as things stand the check
+	// above has nothing to refuse and would pass whatever it looked for. So
+	// it is tried here on the launch network's own settings with a start
+	// written in, rightly and wrongly. The day a height is written in, a
+	// check that has been seen to refuse is what looks at it.
+	const height, announced = 990000, 1800000000
+	for _, c := range []struct {
+		what   string
+		anchor GenesisAnchor
+		faults int
+	}{
+		{"no height yet", GenesisAnchor{Unscheduled: true}, 0},
+		{"a height and the date it was announced", GenesisAnchor{BitcoinHeight: height, NotBefore: announced}, 0},
+		{"a height and no earliest date", GenesisAnchor{BitcoinHeight: height}, 1},
+		{"a height and an earliest date below nought", GenesisAnchor{BitcoinHeight: height, NotBefore: -1}, 1},
+		{"a height, its date, and the mark of a network not yet scheduled", GenesisAnchor{BitcoinHeight: height, NotBefore: announced, Unscheduled: true}, 1},
+		{"a height, no date, and the mark of a network not yet scheduled", GenesisAnchor{BitcoinHeight: height, Unscheduled: true}, 2},
+	} {
+		network := cvnTestnetParams
+		network.Anchor = c.anchor
+		found := 0
+		check(network, func(string, ...any) { found++ })
+		if found != c.faults {
+			t.Errorf("a launch network with %s: the check finds %d faults, want %d", c.what, found, c.faults)
 		}
 	}
 }

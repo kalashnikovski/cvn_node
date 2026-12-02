@@ -185,24 +185,59 @@ func TestOnTimeBlocksAreUnchanged(t *testing.T) {
 // gives when asked afresh.
 func TestAChainWithALateBlockValidates(t *testing.T) {
 	t.Chdir(t.TempDir())
-	startTestChain(t, "devnet")
+	// The chain starts well above the lowest difficulty it may have. On the
+	// usual test settings a chain is mined at the lowest difficulty there
+	// is, and a late block cannot be made easier than that: every block then
+	// carries the same figure whatever the rule makes of the gap, and this
+	// test could not tell a right rule from a wrong one. (It was written
+	// that way at first.)
+	const lowest, start = 16, 4096
+	startTestChain(t, "devnet", func() {
+		Params.PowSchedule = []PowEra{{FromHeight: 1, Algorithm: PowSHA256, MinDifficulty: lowest}}
+		Params.HeartbeatInitialDifficulty = start
+	})
 	timestamp := Params.GenesisTimestamp + 100
 	for i := 0; i < 64; i++ {
 		timestamp += 45
 		extendTestChain(t, timestamp, testAddress("miner"), nil)
 	}
+	onTime := GetLatestBlockInternal()
 	timestamp += 1200 // twenty minutes without a block
-	extendTestChain(t, timestamp, testAddress("miner"), nil)
+	late := extendTestChain(t, timestamp, testAddress("miner"), nil)
+	var after []Block
 	for _, gap := range []int64{45, 400, 45, 45} {
 		timestamp += gap
-		extendTestChain(t, timestamp, testAddress("miner"), nil)
+		after = append(after, extendTestChain(t, timestamp, testAddress("miner"), nil))
 	}
+
+	// The chain must show what the test is about: a late block is made
+	// easier, and the block after it is not.
+	if late.Difficulty*2 > onTime.Difficulty {
+		t.Fatalf("set-up: the block twenty minutes late carries difficulty %d after one at %d; it should have been made easier by half at least", late.Difficulty, onTime.Difficulty)
+	}
+	if after[0].Difficulty*2 <= onTime.Difficulty {
+		t.Errorf("the block after the late one carries difficulty %d, where the chain stood at %d before the late block: the late block's relief was passed on", after[0].Difficulty, onTime.Difficulty)
+	}
+	// A block 400 seconds late is compared with what the very same block
+	// would have needed on time. Comparing it with the block before is not
+	// enough: a block on time comes out a little lower than its parent here
+	// too, the chain being behind its schedule.
+	if hadItBeenOnTime := CalculateNextDifficulty(after[0], after[0].Timestamp+45); after[1].Difficulty*2 > hadItBeenOnTime {
+		t.Fatalf("set-up: the block 400 seconds late carries difficulty %d, and on time it would have carried %d; it should have been made easier by half at least", after[1].Difficulty, hadItBeenOnTime)
+	}
+	if after[2].Difficulty <= after[1].Difficulty {
+		t.Errorf("the block after the one 400 seconds late carries difficulty %d after one at %d: the relief was passed on", after[2].Difficulty, after[1].Difficulty)
+	}
+
 	resetUnrelievedCache()
 	tip := GetLatestBlockInternal()
 	for height := tip.Index; height > 60; height-- {
 		block, parent := GetBlockByHeightFromDB(height), GetBlockByHeightFromDB(height-1)
 		if want := CalculateNextDifficulty(parent, block.Timestamp); block.Difficulty != want {
 			t.Errorf("block %d carries difficulty %d; asked afresh the rule gives %d", height, block.Difficulty, want)
+		}
+		if block.Difficulty <= lowest {
+			t.Errorf("block %d sits at the lowest difficulty there is (%d), where a late block shows nothing", height, block.Difficulty)
 		}
 	}
 }

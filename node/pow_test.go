@@ -122,6 +122,49 @@ func TestBlockWithoutRandomXProofIsRefused(t *testing.T) {
 	}
 }
 
+// The mining blob holds a nonce of four bytes. A nonce higher by one whole
+// turn of those four bytes gives the very same blob, and so the very same
+// RandomX hash: the work of one block would serve for a second block with
+// another identifier. Such a block is refused for its nonce and for nothing
+// else, since everything else about it is in order.
+func TestTheSameWorkUnderAWiderNonceIsRefused(t *testing.T) {
+	timestamp := startRandomXChain(t, []PowEra{{FromHeight: 1, Algorithm: PowRandomX, MinDifficulty: 64}})
+	Params.HeartbeatInitialDifficulty = 64
+	*timestamp += 45
+	good := mineTestBlock(t, *timestamp, testAddress("miner"), nil, 0)
+
+	wide := good
+	wide.Nonce = good.Nonce + powNonceLimit
+	wide.Hash = CalculateHash(wide)
+	if wide.Hash == good.Hash {
+		t.Fatal("set-up: a block with another nonce should have another identifier")
+	}
+	goodBlob, _ := powBlob(powCommitment(good), uint32(good.Nonce))
+	wideBlob, _ := powBlob(powCommitment(wide), uint32(wide.Nonce))
+	if len(goodBlob) != powBlobSize || string(goodBlob) != string(wideBlob) {
+		t.Fatalf("set-up: the two blocks should give the same mining blob; they give %x and %x", goodBlob, wideBlob)
+	}
+	if !BlockProofValid(good, good.Difficulty) {
+		t.Fatal("set-up: the properly mined block should prove its work")
+	}
+
+	if valid, checked := blockProofJudged(wide, wide.Difficulty, ""); valid || !checked {
+		t.Errorf("a block that reuses another block's work under a nonce too wide for four bytes should be refused outright; valid=%v checked=%v", valid, checked)
+	}
+	if candidateBlockProofValid(wide) {
+		t.Error("the branch-measuring check took work reused under a nonce too wide for four bytes")
+	}
+	if ValidateBlockSignatures(wide) {
+		t.Error("a block with a nonce too wide for four bytes passed validation")
+	}
+	if SaveBlockToStorageInternal(wide) {
+		t.Fatal("a block with a nonce too wide for four bytes was stored")
+	}
+	if !ValidateBlockSignatures(good) || !SaveBlockToStorageInternal(good) {
+		t.Fatal("the properly mined block was refused")
+	}
+}
+
 // The mining algorithm can change at a chosen block, on a chain that is
 // already running, without starting again.
 func TestAlgorithmChangesAtAHeight(t *testing.T) {
