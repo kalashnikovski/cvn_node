@@ -137,6 +137,25 @@ func wireSourceName(host string) string {
 
 func isWireSource(source string) bool { return strings.HasPrefix(source, wireSourcePrefix) }
 
+// wireSourceHost is the address in such a source's name, as the limits on
+// an address are kept by.
+func wireSourceHost(source string) string {
+	return strings.Trim(strings.TrimPrefix(source, wireSourcePrefix), "[]")
+}
+
+// answerAwaitedOn reports whether this node has put a question down a
+// connection and is waiting for the answer.
+func answerAwaitedOn(conn net.Conn) bool {
+	chainAsks.Lock()
+	defer chainAsks.Unlock()
+	for _, ask := range chainAsks.waiting {
+		if ask.conn == conn {
+			return true
+		}
+	}
+	return false
+}
+
 // noteBlockSender is told of every block that comes down a connection. If
 // this node did not hold the block, and the other end answers questions, the
 // other end becomes a source a pass may ask: it holds something this node
@@ -159,6 +178,7 @@ func noteBlockSender(conn net.Conn, host string, block Block) {
 	// (see limitKey), so that one set aside for claiming a chain it did not
 	// deliver cannot come back as another by taking the next IPv6 address.
 	name := wireSourceName(limitKey(host))
+	hasRecord := peerHasGoodRecord(host)
 	chainAsks.Lock()
 	defer chainAsks.Unlock()
 	if !chainAsks.answers[conn] {
@@ -168,7 +188,28 @@ func noteBlockSender(conn net.Conn, host string, block Block) {
 		chainAsks.forgetNameLocked(name)
 	}
 	for len(chainAsks.order) >= wireSourcesKept {
-		chainAsks.forgetNameLocked(chainAsks.order[0])
+		// Who makes way: the one kept longest among those without a good
+		// record. One with a good record makes way only for another that
+		// has one. The oldest of all used to make way for anybody, and a
+		// block costs nothing to send when it need not stand on this
+		// node's newest block: eight of them from eight addresses put out
+		// the miner that had the real chain (outside review, round 13,
+		// finding 3). A miner that has delivered a block to this node in
+		// the last day can no longer be put out that way.
+		makesWay := ""
+		for _, other := range chainAsks.order {
+			if !peerHasGoodRecord(wireSourceHost(other)) {
+				makesWay = other
+				break
+			}
+		}
+		if makesWay == "" {
+			if !hasRecord {
+				return
+			}
+			makesWay = chainAsks.order[0]
+		}
+		chainAsks.forgetNameLocked(makesWay)
 	}
 	chainAsks.sources[name] = conn
 	chainAsks.order = append(chainAsks.order, name)
@@ -264,6 +305,14 @@ func wireSources() []string {
 	sort.SliceStable(names, func(a, b int) bool {
 		return chainAsks.tried[names[a]].Before(chainAsks.tried[names[b]])
 	})
+	// Those with a good record come before those without, each kind in the
+	// order above. A good record cost a block delivered; a claim costs
+	// nothing.
+	hasRecord := make(map[string]bool, len(names))
+	for _, name := range names {
+		hasRecord[name] = peerHasGoodRecord(wireSourceHost(name))
+	}
+	sort.SliceStable(names, func(a, b int) bool { return hasRecord[names[a]] && !hasRecord[names[b]] })
 	return names
 }
 

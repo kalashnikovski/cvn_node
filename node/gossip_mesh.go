@@ -189,11 +189,23 @@ type roomShare struct {
 	key      string
 	held     int64
 	newcomer bool
+	// conn is the connection, where it is one this node may be waiting on
+	// for an answer (see take).
+	conn net.Conn
 }
 
 func (s *roomShare) take(bytes int64) bool {
 	if s.held == 0 {
 		s.newcomer = !peerHasGoodRecord(s.key)
+		// An answer this node asked for is not held to the newcomers'
+		// half. It is the one large message of that address this node
+		// wants, and at most one question waits at a time. A few addresses
+		// could fill the newcomers' half, and a seed that had just been
+		// restarted then let go of every answer from the miner it was
+		// asking for its chain (outside review, round 13, finding 6).
+		if s.newcomer && s.conn != nil && answerAwaitedOn(s.conn) {
+			s.newcomer = false
+		}
 	}
 	if !s.room.takeFor(s.key, s.newcomer, bytes) {
 		return false
@@ -291,11 +303,52 @@ type TokenBucket struct {
 var IPTokensMap = make(map[string]*TokenBucket)
 var IPTokensMutex sync.Mutex
 
+// ipLimitersKept is how many allowances are kept at once. Each address that
+// sends anything has one or two. The table had no limit between one clearing
+// out and the next, and whoever could come from very many addresses could
+// make it as large as they liked (outside review, round 13, finding 5).
+const ipLimitersKept = 16384
+
+var (
+	// limitersSweptAt is when a full table was last gone through.
+	limitersSweptAt time.Time
+	// sharedLimiter is the one allowance for every address that came when
+	// the table was full, so that none of them is without a limit.
+	sharedLimiter = &TokenBucket{tokens: 50, maxTokens: 50, refillRate: 20, lastRefill: time.Now()}
+	// sharedCoinListLimiter is the same for lists of coins (see
+	// coinListAllowance).
+	sharedCoinListLimiter = &TokenBucket{tokens: 10, maxTokens: 10, refillRate: 0.5, lastRefill: time.Now()}
+)
+
+// roomForALimiterLocked reports whether one more allowance may be kept.
+// When the table is full it first lets go of those not used for a minute,
+// at most once a second. IPTokensMutex must be held.
+func roomForALimiterLocked() bool {
+	if len(IPTokensMap) < ipLimitersKept {
+		return true
+	}
+	if now := time.Now(); now.Sub(limitersSweptAt) >= time.Second {
+		limitersSweptAt = now
+		for other, kept := range IPTokensMap {
+			kept.Lock()
+			idle := now.Sub(kept.lastRefill) > time.Minute
+			kept.Unlock()
+			if idle {
+				delete(IPTokensMap, other)
+			}
+		}
+	}
+	return len(IPTokensMap) < ipLimitersKept
+}
+
 func GetIPRateLimiter(ip string) *TokenBucket {
 	IPTokensMutex.Lock()
 	defer IPTokensMutex.Unlock()
 	limiter, exists := IPTokensMap[ip]
 	if !exists {
+		if !roomForALimiterLocked() {
+			return sharedLimiter
+		}
 		limiter = &TokenBucket{
 			tokens:     50,
 			maxTokens:  50,
@@ -468,6 +521,17 @@ func noteHeardFrom(address string) {
 const maxConnectionsPerAddress = 2
 
 // isSeedHost reports whether an address is one of this network's seeds.
+// isSeedKey reports whether an address, by the name its limits are kept
+// under, is a seed's.
+func isSeedKey(key string) bool {
+	for _, seed := range Params.SeedHosts {
+		if limitKey(seed) == key {
+			return true
+		}
+	}
+	return false
+}
+
 func isSeedHost(host string) bool {
 	for _, seed := range Params.SeedHosts {
 		if seed == host {
@@ -495,6 +559,9 @@ func serveInboundConnection(conn net.Conn, pooled bool) {
 	// seed's from the seeds' room, anyone else's from that address's share
 	// of the strangers' room.
 	room := roomShareFor(remoteIP)
+	if share, shared := room.(*roomShare); shared {
+		share.conn = conn
+	}
 	var held int64
 	withoutRoom := 0
 
@@ -550,7 +617,12 @@ func serveInboundConnection(conn net.Conn, pooled bool) {
 		if peerIsBanned(remoteIP) {
 			return
 		}
-
+		// A message came whole and is signed for this network, so the
+		// count of large messages that found no room starts again. It
+		// counted over the whole life of a connection, and one that had
+		// been open for days was closed at its eighth, however many good
+		// messages lay between (outside review, round 13, finding 6).
+		withoutRoom = 0
 		msg := string(payloadBuffer)
 		msg = strings.TrimSpace(msg)
 		if msg == "" {
@@ -1016,7 +1088,15 @@ func answerBlockRequestsOn(conn net.Conn, firstWait time.Duration) {
 				return
 			}
 			asked[wanted.Hash] = true
-			handleBlockRequest(conn, body)
+			if !handleBlockRequest(conn, body) {
+				// Asked for a block this node does not hand over. That is
+				// not the mending of a gap, and it earns no time: the call
+				// ends. It used to earn four seconds like a request that
+				// was answered, so a far end could hold a call open for
+				// over a minute by asking for blocks that do not exist
+				// (outside review, round 13, finding 10).
+				return
+			}
 			answered++
 			until = time.Now().Add(blockFetchPatience)
 		}
@@ -1073,6 +1153,10 @@ func runPeerDiscovery() {
 // reports the list, and whether the node answered with one signed for this
 // network.
 func askPeer(address string) (listed []string, answered bool) {
+	// Not a node that is shut out for what it sent (see peer_standing.go).
+	if host, _, splitErr := net.SplitHostPort(address); splitErr == nil && peerIsBanned(host) {
+		return nil, false
+	}
 	conn, err := dialPeer(address, 2*time.Second)
 	if err != nil {
 		return nil, false

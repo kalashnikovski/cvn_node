@@ -206,7 +206,6 @@ func runRelayUplink(address string, announcedID string) {
 		return
 	}
 	defer conn.Close()
-	everConnected = true
 
 	// This connection also carries this node's own blocks and transfers to
 	// the far end (see block_relay.go).
@@ -272,6 +271,12 @@ func runRelayUplink(address string, announcedID string) {
 		if err != nil || !VerifyPayloadHMAC(payload, signature) {
 			return
 		}
+		// Only now has the far end shown that it is a node of this network.
+		// A far end that took the call and said nothing used to count as
+		// one that had connected, and was called again every ten seconds
+		// for good, holding one of this node's eight connections (outside
+		// review, round 13, finding 10).
+		everConnected = true
 		// A node that has been shut out since this connection was opened is
 		// heard no further on it, and is not called again while that lasts
 		// (see runRelayUplinkManager).

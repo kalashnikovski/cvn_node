@@ -279,6 +279,14 @@ func Run(frontendAssets embed.FS) {
 	if every, keep, on := backupSettings(os.Args); on {
 		go runBackupSchedule(every, keep)
 	}
+	// Every kind of node keeps the next day's checking engine ready, and
+	// clears out what it remembers of the addresses it deals with. A node
+	// that does not mine (a seed) used to do neither. So on a seed the
+	// points against an address were never forgotten, its tables only ever
+	// grew, and the first block after a change of key waited while an
+	// engine was made (outside review, round 13, finding 5).
+	go runVerifyKeyWarmer()
+	go runTableJanitor()
 	// On a RandomX network, also offer work to external mining software.
 	// If the fast miner was chosen, start it; the built-in miner below then
 	// stays idle unless the fast miner cannot run (see fast_miner.go).
@@ -291,12 +299,8 @@ func Run(frontendAssets embed.FS) {
 			fmt.Println("🚨 " + err.Error())
 			os.Exit(1)
 		}
-		go runVerifyKeyWarmer()
-		go runTableJanitor()
 	} else {
 		StartChosenMiner(StartMiningWorkServer())
-		go runVerifyKeyWarmer()
-		go runTableJanitor()
 		startBuiltInMiner()
 	}
 	runDashboard(seedOnly)

@@ -468,6 +468,17 @@ func judgeBlock(b Block) blockVerdict {
 	expectedDiff := CalculateNextDifficulty(parentBlock, b.Timestamp)
 	if b.Difficulty != expectedDiff {
 		fmt.Printf("🚨 REJECTION: Incoming block #%d uses invalid difficulty %d (Expected exactly: %d)\n", b.Index, b.Difficulty, expectedDiff)
+		if broken == blockBreaksARule && !difficultyRecordsReadable(parentBlock) {
+			// The figure the block was measured against was worked out
+			// without a block the rule reads: one of the blocks below is
+			// not in this node's file, or cannot be read, and the rule
+			// then goes on with a figure of its own. So the comparison
+			// says nothing about the block. It used to be read as a block
+			// that breaks a rule, and whoever sent it was shut out
+			// (outside review, round 13, finding 2).
+			fmt.Printf("🚨 Block #%d could not be checked: a block below it that the difficulty rule reads is missing from this node's own file or cannot be read. The block is not at fault: this node's database is damaged.\n", b.Index)
+			return blockOwnDamage
+		}
 		return broken
 	}
 	// The cheap check first: the identifier must be the block's own. Only then
@@ -475,7 +486,15 @@ func judgeBlock(b Block) blockVerdict {
 	if b.Hash != CalculateHash(b) {
 		return broken
 	}
-	if !BlockProofValid(b, expectedDiff) {
+	if valid, checked := blockProofJudged(b, expectedDiff, ""); !valid {
+		if !checked && broken == blockBreaksARule {
+			// The proof could not be worked out at all: the block whose
+			// identifier is the key for this height is not in this node's
+			// file, or no checking engine could be made (each needs about
+			// 256 MB). That is this node's own trouble.
+			fmt.Printf("🚨 Block #%d could not be checked: its proof of work could not be worked out here (the key block is missing from this node's own file, or there is no memory for a checking engine). The block is not at fault.\n", b.Index)
+			return blockOwnDamage
+		}
 		return blockNotJudged
 	}
 	if len(b.Transactions) == 0 {

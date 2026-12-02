@@ -205,6 +205,15 @@ func syncAPI() *http.ServeMux {
 			w.WriteHeader(http.StatusMethodNotAllowed)
 			return
 		}
+		// Nothing is taken from an address that is shut out, by this door
+		// either. A program on this machine is never turned away here.
+		if host, _, splitErr := net.SplitHostPort(r.RemoteAddr); splitErr == nil {
+			if ip := net.ParseIP(host); ip != nil && !ip.IsLoopback() && peerIsBanned(host) {
+				w.WriteHeader(http.StatusForbidden)
+				json.NewEncoder(w).Encode(map[string]string{"error": "this node takes nothing from this address for a few minutes"})
+				return
+			}
+		}
 		var tx Transaction
 		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 256*1024))
 		if err == nil {
@@ -284,6 +293,9 @@ func coinListAllowance(host string) *TokenBucket {
 	key := "coins|" + host
 	limiter, exists := IPTokensMap[key]
 	if !exists {
+		if !roomForALimiterLocked() {
+			return sharedCoinListLimiter
+		}
 		limiter = &TokenBucket{tokens: 10, maxTokens: 10, refillRate: 0.5, lastRefill: time.Now()}
 		IPTokensMap[key] = limiter
 	}

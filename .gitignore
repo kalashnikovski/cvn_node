@@ -53,6 +53,8 @@ peers_testnet.json.tmp
 # Addresses this node has shut out for a few minutes (local)
 peers_*_refused.json
 peers_*_refused.json.tmp
+peers_*_good.json
+peers_*_good.json.tmp
 genesis_anchor_*.txt
 
 # Maintainer's own operations scripts and working folders (not part of the project)

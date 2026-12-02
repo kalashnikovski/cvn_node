@@ -194,7 +194,14 @@ func TestTheFirstToDeliverABlockHasAGoodRecordAndARefusalTakesItAway(t *testing.
 		t.Error("an address that was refused still has a good record; want it taken away")
 	}
 
+	// While it is shut out it earns none (round 13, finding 11).
+	noteGoodBlockFrom(sender)
+	if peerHasGoodRecord(sender) {
+		t.Error("an address that is shut out was given a good record")
+	}
+
 	// A record from before the day it lasts is over counts for nothing.
+	forgetSenderStanding(sender)
 	noteGoodBlockFrom(sender)
 	if !peerHasGoodRecord(sender) {
 		t.Fatal("set-up: a record that was just made does not count")
@@ -421,13 +428,16 @@ func TestAConnectionOpenWhenItsAddressIsRefusedIsClosedAtItsNextMessage(t *testi
 }
 
 // When every shared place for a node that connects is taken, an address with
-// a good record is given the place of one without. Whoever fills the places
-// to shut others out arrives after the nodes that were there, so the one that
-// connected last is the one that makes way. An address without a record can
-// never push anyone out.
+// a good record is given the place of one without. Which one is drawn by lot
+// (see TestTheHolderThatMakesWayIsChosenByLot); here the lot is set to fall
+// on the one that connected last. An address without a record can never push
+// anyone out.
 func TestWhenEveryPlaceIsTakenAnAddressWithAGoodRecordIsGivenThePlaceOfOneWithout(t *testing.T) {
 	addresses := []string{"198.51.100.11", "198.51.100.12", "198.51.100.13", "198.51.100.14", "198.51.100.15", "198.51.100.16", "198.51.100.17"}
 	standingOf(t, addresses...)
+	savedLot := choosePlaceToTake
+	choosePlaceToTake = func(n int) int { return n - 1 }
+	t.Cleanup(func() { choosePlaceToTake = savedLot })
 	savedPool := MaxMeshConnectionPool
 	pooledPlaces.Lock()
 	savedHeld := pooledPlaces.held

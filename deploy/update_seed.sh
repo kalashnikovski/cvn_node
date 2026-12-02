@@ -36,6 +36,16 @@ for database in "$@"; do
   fi
 done
 
+# One update at a time. Two at once built the new program into the same file,
+# and one of them could stop the seeds and then fail (outside review, round
+# 13). The lock is let go when this script ends, however it ends.
+if command -v flock >/dev/null 2>&1; then
+  exec 9>/run/cvn_update_seed.lock
+  if ! flock -n 9; then
+    echo "Another update is running on this server. Not changing anything."; exit 1
+  fi
+fi
+
 echo "== Fetching and building"
 # The new program is built beside the old one while the seeds go on running.
 # If the source cannot be fetched or does not build, this stops here and the
@@ -62,6 +72,17 @@ echo "== Stopping the seed services"
 # Only the services that are switched on. One that was switched off, such
 # as the service of a network that has been retired, is left alone.
 UNITS=$(systemctl list-unit-files 'cvn-seed-*.service' --state=enabled --no-legend | awk '{print $1}')
+# From here until the seeds are started again, anything that fails starts
+# them with whatever program is in place. A failure after this point used to
+# end the script and leave every seed on the server stopped.
+stopped=yes
+start_again_if_stopped() {
+  if [ -n "$stopped" ]; then
+    echo "== Something failed after the seeds were stopped. Starting them again with the program that is in place."
+    for unit in $UNITS; do systemctl start "$unit" || true; done
+  fi
+}
+trap start_again_if_stopped EXIT
 for unit in $UNITS; do systemctl stop "$unit"; done
 mv -f "$DIR/cvn_node.new" "$DIR/cvn_node"
 
@@ -104,6 +125,7 @@ done
 
 echo "== Starting the seed services"
 for unit in $UNITS; do systemctl start "$unit"; done
+stopped=""
 sleep 5
 for unit in $UNITS; do
   systemctl --no-pager --lines=3 status "$unit" || true

@@ -232,7 +232,10 @@ func sendOverOpenConnections(payload, announcement string) map[string]bool {
 	blockRelay.Unlock()
 
 	for i, connection := range connections {
-		if messages[i] != "" {
+		// Nothing is sent to an address that is shut out. Its connection
+		// is closed when it next speaks; until then it used to be sent
+		// every block and transfer all the same.
+		if messages[i] != "" && !peerIsBanned(connection.host) {
 			// Counted with the other sends left to finish by themselves, so
 			// that a test can wait for it before it puts the settings back.
 			conn, message := connection.conn, messages[i]
@@ -300,6 +303,9 @@ func followAnnouncedBlock(conn net.Conn, from string, announced blockAnnouncemen
 	if haveBlock(announced) {
 		return
 	}
+	// A seed, and an address that has delivered a block to this node in the
+	// last day, are asked before the others (worked out before the lock).
+	preferred := peerHasGoodRecord(from) || isSeedKey(from)
 	blockRelay.Lock()
 	fetch := blockRelay.fetching[announced.Hash]
 	if fetch != nil && fetch.arrived.IsZero() && time.Since(fetch.lastAsked) > blockFetchKept {
@@ -314,6 +320,18 @@ func followAnnouncedBlock(conn net.Conn, from string, announced blockAnnouncemen
 		if fetch.arrived.IsZero() {
 			line, heard := fetch.heard[from]
 			switch {
+			case !heard && preferred:
+				// It goes to the front, and when the list is full the last
+				// one on it gives way. Sixteen addresses that announced a
+				// block and never sent it used to fill the list, and the
+				// honest node that came seventeenth was not asked at all,
+				// for as long as others went on announcing (outside
+				// review, round 13, finding 9).
+				fetch.heard[from] = conn
+				fetch.waiting = append([]blockAnnouncer{{conn, from}}, fetch.waiting...)
+				if len(fetch.waiting) > blockAnnouncersKept {
+					fetch.waiting = fetch.waiting[:blockAnnouncersKept]
+				}
 			case !heard && len(fetch.waiting) < blockAnnouncersKept:
 				fetch.heard[from] = conn
 				fetch.waiting = append(fetch.waiting, blockAnnouncer{conn, from})
@@ -652,21 +670,21 @@ const (
 // What is handed over is one block of the chain per request, named by both
 // its height and its identifier, and requests are held to the same allowance
 // as every other message.
-func handleBlockRequest(conn net.Conn, body string) {
+func handleBlockRequest(conn net.Conn, body string) (handedOver bool) {
 	var wanted blockAnnouncement
 	if json.Unmarshal([]byte(body), &wanted) != nil || !isLowerHex(wanted.Hash, 64) {
-		return
+		return false
 	}
 	if payload, kept := recentBlockPayload(wanted.Hash); kept {
 		writeFrame(conn, payload)
-		return
+		return true
 	}
 	// Not while this node is changing its own chain. What it holds at that
 	// moment is half one chain and half another, and a block of a branch it
 	// is about to give up again was handed over as one of its own (outside
 	// review, round 12, finding 11). The chain is held still for the read.
 	if atomic.LoadInt32(&IsSyncingActive) == 1 {
-		return
+		return false
 	}
 	var block Block
 	StateMutex.RLock()
@@ -676,11 +694,14 @@ func handleBlockRequest(conn net.Conn, body string) {
 	}
 	StateMutex.RUnlock()
 	if block.Hash == "" || block.Hash != wanted.Hash {
-		return
+		return false
 	}
-	if encoded, err := json.Marshal(block); err == nil {
-		writeFrame(conn, "BLOCK_BROADCAST:"+string(encoded))
+	encoded, err := json.Marshal(block)
+	if err != nil {
+		return false
 	}
+	writeFrame(conn, "BLOCK_BROADCAST:"+string(encoded))
+	return true
 }
 
 // announceTipDown tells the other end of a connection which block this node

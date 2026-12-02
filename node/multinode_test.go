@@ -94,8 +94,9 @@ func multiNodeProgram(t *testing.T) string {
 }
 
 // earlierVersion is the release that nodes of this version must be able to
-// share a network with.
-const earlierVersion = "v5.0.0-rc11"
+// share a network with: the one the development network was last started
+// afresh with, which some machines on it still run.
+const earlierVersion = "v5.0.0-rc13"
 
 var (
 	buildEarlierOnce sync.Once
@@ -883,13 +884,14 @@ func TestMultiNodeFullBlocks(t *testing.T) { fullBlocksBetweenRealNodes(t, false
 // announcement where both ends understand that and whole where one does not,
 // and every node has to end with the same chain and the same coins.
 //
-// The earlier release divides a fee between the miner and the vault, and
-// this version gives the miner all of it, so the two cannot share a chain on
-// which a transfer pays a fee: that is a change to the rules, and a network
-// has to start afresh for it. What this test is about is how blocks travel
-// between versions. Its transfers are therefore sent free, which both
-// versions take. It no longer shows that the two agree about fees; they do
-// not. When a release with the new rules exists, earlierVersion should name it.
+// The earlier release has this version's rules but for one: a coin too small
+// to have a fifth set aside is, after two of its dates, taken whole by this
+// version and left alone by that one. That was decided after the release.
+// It cannot come up on a network until a coin is that old (seven years at
+// the launch figure), and not in this test, which sweeps nothing. What this
+// test is about is how blocks travel between versions, and that neither
+// shuts the other out. Its transfers are sent free, as they were when the
+// earlier release named here still divided a fee.
 func TestMultiNodeOldAndNewVersionsTogether(t *testing.T) { fullBlocksBetweenRealNodes(t, true) }
 
 // The tool that fills blocks pays exactly the fee it is asked to pay. Asked
@@ -1233,15 +1235,18 @@ func fullBlocksBetweenRealNodes(t *testing.T, withEarlierVersion bool) {
 		t.Errorf("%d combining transfers (%d bytes) were sent and the next blocks carried %d", len(combines), combineBytes, carried)
 	}
 
-	// How the large blocks travelled. A node of this version asks for a
-	// block that was announced to it; a node of the earlier version knows
-	// nothing of announcements and must never have been sent one it acted on.
+	// How the large blocks travelled. A node asks for a block that was
+	// announced to it, and so does a node of the earlier release. (The
+	// release this test built before knew nothing of announcements, and
+	// the test then said such a node must never ask.)
 	asked := make(map[string]int)
 	for _, n := range c.nodes {
 		asked[n.name] = strings.Count(n.log(), "asking for it")
 		t.Logf("%s asked for %d announced block(s)", n.name, asked[n.name])
-		if n.program != "" && asked[n.name] > 0 {
-			t.Errorf("%s runs the earlier version and yet asked for an announced block", n.name)
+		// Neither version shuts the other out for what it sends in the
+		// ordinary course (outside review, round 13, question L).
+		if log := n.log(); strings.Contains(log, "Refusing it for") || strings.Contains(log, "Nothing is taken from it for") {
+			t.Errorf("%s shut an address out during an ordinary run of the two versions together", n.name)
 		}
 	}
 	if !withEarlierVersion && (asked[seedA.name] < full || asked[seedB.name] < full) {

@@ -130,6 +130,78 @@ func rollbackHeldOff(to int64) bool {
 	return !ownDamage.rollbackAt.IsZero() && time.Since(ownDamage.rollbackAt) < ownDamageRetry && to <= ownDamage.rollbackTo
 }
 
+// difficultyRecordsReadable reports whether the earlier blocks the difficulty
+// rule reads, to say what the block after lastBlock must carry, are in this
+// node's file and are the blocks lastBlock stands on.
+//
+// The rule (heartbeat_difficulty.go) reads the block below lastBlock, the
+// last block of the launch window, and, where a late block's relief is not
+// passed on, the run of late blocks below lastBlock. Where one of them is
+// not to be had it does not stop: it goes on with a figure of its own (45
+// seconds, no drift, the difficulty the block carries). That is right for
+// the rule, which must always give an answer, and wrong as a reason to call
+// somebody else's block bad. So when a block's difficulty does not match,
+// this is asked before the block is held against anyone (outside review,
+// round 13, finding 2).
+//
+// It reads what the rule reads and decides nothing about any block. It may
+// look further down than the rule did (the rule remembers some answers), and
+// so may say "not readable" where the rule's figure was sound; that only
+// ever leaves a sender unblamed, on a node whose file is damaged. It must be
+// kept in step with heartbeatDifficultyFromBase, scheduleDriftSeconds and
+// unrelievedDifficulty.
+func difficultyRecordsReadable(lastBlock Block) bool {
+	if !IsHeartbeatHeight(lastBlock.Index) {
+		return true // the genesis block: nothing below it is read
+	}
+	if era := powEraStartingAt(lastBlock.Index + 1); era != nil && era.StartDifficulty > 0 {
+		return true // difficulty starts afresh: nothing is read
+	}
+	if lastBlock.Index > 1 {
+		below := GetBlockByHeightFromDB(lastBlock.Index - 1)
+		if below.Hash == "" || below.Hash != lastBlock.PrevHash {
+			return false
+		}
+	}
+	if origin := int64(HeartbeatLaunchBlocks); lastBlock.Index > origin && GetBlockByHeightFromDB(origin).Hash == "" {
+		return false
+	}
+	if !Params.ReliefNotInherited {
+		return true
+	}
+	current := lastBlock
+	current.Transactions = nil
+	for steps := 0; steps < 1<<16; steps++ {
+		if current.Index <= 1 || !IsHeartbeatHeight(current.Index) || inLaunchWindow(current.Index) {
+			return true
+		}
+		parent := GetBlockByHeightFromDB(current.Index - 1)
+		parent.Transactions = nil
+		if parent.Hash == "" || parent.Hash != current.PrevHash {
+			return false
+		}
+		if reliefGapSeconds(current, parent) < HeartbeatStallAfterSeconds {
+			return true
+		}
+		if era := powEraStartingAt(current.Index); era != nil && era.StartDifficulty > 0 {
+			return true
+		}
+		current = parent
+	}
+	return true
+}
+
+// blockDatedJustAhead reports whether a block is dated further ahead of this
+// node's clock than a block may be, and by no more than as much again. Such
+// a block is good a little later, or on a node whose clock runs a little
+// ahead of this one, so whoever passed it on did nothing wrong (see
+// TriggerActiveReSyncPass). A block dated further ahead than that is not
+// excused: two clocks that far apart are not both right.
+func blockDatedJustAhead(b Block) bool {
+	ahead := b.Timestamp - time.Now().Unix()
+	return ahead > HeartbeatMaxFutureDriftSeconds && ahead <= 2*HeartbeatMaxFutureDriftSeconds
+}
+
 // forgetOwnDamage clears what is remembered here. The program never calls
 // it: a restart is what clears it. Tests do.
 func forgetOwnDamage() {

@@ -185,11 +185,25 @@ func BlockProofValid(block Block, difficulty int) bool {
 // against a key from our own chain would refuse every one of them, however
 // much work they carry.
 func blockProofValidWithKeyBlock(block Block, difficulty int, keyBlockHash string) bool {
+	valid, _ := blockProofJudged(block, difficulty, keyBlockHash)
+	return valid
+}
+
+// blockProofJudged is blockProofValidWithKeyBlock that also says whether the
+// proof could be worked out at all. `valid` is exactly what that function
+// always answered: the steps are the same, in the same order, and each ends
+// the same way. `checked` is false when there was nothing to answer from:
+// the block whose identifier is the key is not in this node's file, or no
+// engine could be made for the key (each needs about 256 MB). A proof that
+// could not be checked is not a false proof, and is held against nobody
+// (see blockCarriesBadWork and judgeBlock; outside review, round 13,
+// finding 1).
+func blockProofJudged(block Block, difficulty int, keyBlockHash string) (valid, checked bool) {
 	if powAlgorithmAt(block.Index) != PowRandomX {
-		return HashMeetsDifficulty(block.Hash, block.Index, difficulty)
+		return HashMeetsDifficulty(block.Hash, block.Index, difficulty), true
 	}
 	if int64(difficulty) < minDifficultyAt(block.Index) || block.Nonce < 0 || block.Nonce >= powNonceLimit {
-		return false
+		return false, true
 	}
 	var key []byte
 	ok := false
@@ -199,14 +213,17 @@ func blockProofValidWithKeyBlock(block Block, difficulty int, keyBlockHash strin
 		key, ok = decoded, true
 	}
 	if !ok {
-		return false
+		return false, false
 	}
 	blob, ok := powBlob(powCommitment(block), uint32(block.Nonce))
 	if !ok {
-		return false
+		return false, true
 	}
 	work, ok := randomXVerify(key, blob)
-	return ok && work <= HeartbeatTargetHex(difficulty)
+	if !ok {
+		return false, false
+	}
+	return work <= HeartbeatTargetHex(difficulty), true
 }
 
 // ---------------------------------------------------------------------------

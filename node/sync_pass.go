@@ -413,16 +413,34 @@ func syncSourceTiers() [][]string {
 	}
 	// A private node downloads from the seeds and the nodes its owner named:
 	// a node it downloads from sees its address (see private_node.go).
-	tiers := [][]string{seeds, onlyThoseThisNodeMayCall(proven), onlyThoseThisNodeMayCall(strangers)}
+	// Nor from a node that is shut out for what it sent. The seeds and the
+	// nodes the owner named are never shut out.
+	tiers := [][]string{seeds, onlyThoseThisNodeMayCall(notShutOut(proven)), onlyThoseThisNodeMayCall(notShutOut(strangers))}
 	// The nodes of the fourth kind are not called at all. Each is asked down
 	// a connection that is open already, so asking shows this node's address
 	// to nobody new. Each stands by itself, in the order of whose turn it is
 	// (see wireSources): the first that claims a better chain is taken, not
 	// the one that claims the most.
 	for _, source := range wireSources() {
+		if peerIsBanned(wireSourceHost(source)) {
+			continue
+		}
 		tiers = append(tiers, []string{source})
 	}
 	return tiers
+}
+
+// notShutOut leaves out the sources whose address is shut out at this
+// moment (see peer_standing.go).
+func notShutOut(sources []string) []string {
+	var kept []string
+	for _, source := range sources {
+		if host := hostOfAddress(source); host != "" && peerIsBanned(host) {
+			continue
+		}
+		kept = append(kept, source)
+	}
+	return kept
 }
 
 // strangersAskedPerPass is how many nodes that have merely connected are
@@ -567,6 +585,19 @@ var initialDownload struct {
 	from int64 // heights above this are not counted...
 	to   int64 // ...up to and including this one, once settled
 	open bool  // not yet settled: every height above `from` is uncounted
+	// replaced is true when, with the download still open, a pass took
+	// blocks of this node's own off to follow another chain.
+	replaced bool
+}
+
+// noteDownloadReplacedBlocks records that a pass took blocks of this node's
+// own off while its download was not settled (see trySettleInitialDownload).
+func noteDownloadReplacedBlocks() {
+	initialDownload.Lock()
+	if initialDownload.open {
+		initialDownload.replaced = true
+	}
+	initialDownload.Unlock()
 }
 
 var unsettledDownloadKey = []byte("unsettled_download_from")
@@ -575,6 +606,7 @@ var unsettledDownloadKey = []byte("unsettled_download_from")
 func setInitialDownload(from, to int64, open bool) {
 	initialDownload.Lock()
 	initialDownload.from, initialDownload.to, initialDownload.open = from, to, open
+	initialDownload.replaced = false
 	initialDownload.Unlock()
 }
 
@@ -647,13 +679,18 @@ func nodesThatAreNotSeeds() []string {
 // round the network does not look like a disagreement.
 func trySettleInitialDownload() {
 	initialDownload.Lock()
-	open, from := initialDownload.open, initialDownload.from
+	open, from, replaced := initialDownload.open, initialDownload.from, initialDownload.replaced
 	initialDownload.Unlock()
 	if !open {
 		return
 	}
 	tip := GetLatestBlockInternal().Index
-	if tip <= from {
+	// "Nothing was downloaded" holds only if no block was replaced either.
+	// A node that gave up blocks of its own for a shorter chain with more
+	// work stands no higher than it began, and yet holds blocks it took on
+	// somebody's word; it used to be settled at once, by that one node
+	// alone (outside review, round 13, finding 7).
+	if tip <= from && !replaced {
 		// Nothing was downloaded: there is nothing taken on a seed's word.
 		settleInitialDownload("Nothing was downloaded, so nobody else need hold")
 		return
@@ -683,7 +720,11 @@ func trySettleInitialDownload() {
 func seedsThatHold(height int64, hash string) int {
 	agreed := make(map[string]bool)
 	for _, seed := range append(seedSyncURLs(), Params.ExtraSyncURLs...) {
-		host := hostOfAddress(seed)
+		// One machine, one count, however its address is written: the
+		// name a limit is kept under, in small letters. (A seed given once
+		// by name and once by number is still counted twice; nothing here
+		// looks names up.)
+		host := strings.ToLower(limitKey(hostOfAddress(seed)))
 		if host == "" || agreed[host] || skipSeedOnThisMachine(seed) {
 			continue
 		}
@@ -1120,6 +1161,7 @@ func TriggerActiveReSyncPass() {
 			log.Printf("🟩 [SYNC] Pass finished at block #%d. Nothing was changed.\n", GetLatestBlockInternal().Index)
 			return
 		}
+		noteDownloadReplacedBlocks()
 	}
 	StateMutex.Unlock()
 
@@ -1226,6 +1268,15 @@ func TriggerActiveReSyncPass() {
 						log.Printf("🚨 [SYNC] Block #%d from %s could not be checked or stored because of this node's own file. Ending this pass. %s is not at fault.\n", block.Index, source, source)
 						sayBlockTrouble(block)
 						ownTrouble, blameless = true, true
+					} else if verdict == blockNotJudged && blockDatedJustAhead(block) {
+						// Dated a little ahead of this node's clock. A node
+						// whose clock runs a few seconds ahead of this one
+						// took the same block rightly, and a miner dates a
+						// late block close to the limit on purpose. The
+						// source used to be set aside for ten minutes for
+						// it (outside review, round 13, finding 4).
+						log.Printf("🕒 [SYNC] Block #%d from %s is dated ahead of this node's clock and cannot be taken yet. Ending this pass. %s is not at fault.\n", block.Index, source, source)
+						blameless = true
 					} else {
 						log.Printf("⚠️ [SYNC] Block #%d from %s is not valid. Ending this pass.\n", block.Index, source)
 					}

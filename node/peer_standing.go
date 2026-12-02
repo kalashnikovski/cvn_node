@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"math/rand"
 	"net"
 	"os"
 	"sort"
@@ -79,6 +80,9 @@ const (
 	// remembered either way.
 	goodRecordsKept = 4096
 	refusalsKept    = 4096
+	// faultCountsKept is how many addresses have points counted against
+	// them at once.
+	faultCountsKept = 8192
 	// refusedPeersFileLimit is the most read of the file of refusals.
 	refusedPeersFileLimit = 1 << 20
 	// refusedPeersSaveEvery is how often the file is written, if anything
@@ -97,6 +101,15 @@ func notePeerFault(ip string, points int, what string) {
 		return
 	}
 	IPRegistryMutex.Lock()
+	if _, counted := IPMalformedTrack[key]; !counted && len(IPMalformedTrack) >= faultCountsKept {
+		// The table is full. Every count starts afresh, as it does every
+		// ten minutes in any case. It had no limit, and one malformed
+		// message from each of very many addresses made it as large as the
+		// sender liked (outside review, round 13, finding 5).
+		for other := range IPMalformedTrack {
+			delete(IPMalformedTrack, other)
+		}
+	}
 	IPMalformedTrack[key] += points
 	tooMany := IPMalformedTrack[key] >= faultsBeforeRefusal
 	if tooMany {
@@ -117,18 +130,25 @@ func notePeerFault(ip string, points int, what string) {
 // isNeverRefused reports whether an address, by the name its limits are
 // kept under, is a seed's or that of a node this node's owner named. Such a
 // node is not shut out by notePeerFault or holdSenderToBlock.
-func isNeverRefused(key string) bool {
+func isNeverRefused(key string) bool { return neverRefusedKeys()[key] }
+
+// neverRefusedKeys lists the seeds and the nodes this node's owner named, by
+// the names the limits on an address are kept under.
+func neverRefusedKeys() map[string]bool {
+	keys := make(map[string]bool)
 	for _, seed := range Params.SeedHosts {
-		if limitKey(seed) == key {
-			return true
+		if key := limitKey(seed); key != "" {
+			keys[key] = true
 		}
 	}
 	for _, named := range ownerNamedNodes() {
-		if host := hostOfAddress(named); host != "" && limitKey(host) == key {
-			return true
+		if host := hostOfAddress(named); host != "" {
+			if key := limitKey(host); key != "" {
+				keys[key] = true
+			}
 		}
 	}
-	return false
+	return keys
 }
 
 // saidTrustedNodeDisagrees is when the owner was last told that a seed sent
@@ -148,9 +168,27 @@ func sayTrustedNodeDisagrees(key string, block Block) {
 	announceNetworkStatus(fmt.Sprintf("⚠️ [PEERS] %s, a seed or a node this node's owner named, sent block #%d, and this node reads it as breaking a rule of the chain. Such a node is not shut out. If this goes on, this node and the network read the rules differently: check that it runs the release the network runs.", key, block.Index))
 }
 
+// sayTrustedNodeKept tells the owner, at most once in ten minutes, that a
+// seed or a node they named did something any other address would have been
+// shut out for, and was not.
+func sayTrustedNodeKept(key, what string) {
+	now := time.Now().Unix()
+	last := atomic.LoadInt64(&saidTrustedNodeDisagrees)
+	if now-last < int64(peerBanDuration/time.Second) || !atomic.CompareAndSwapInt64(&saidTrustedNodeDisagrees, last, now) {
+		return
+	}
+	announceNetworkStatus(fmt.Sprintf("⚠️ [PEERS] %s, a seed or a node this node's owner named, %s. Such a node is not shut out. If this goes on, check that this node runs the current release and that its own file is sound.", key, what))
+}
+
 // refusePeer shuts an address out until `lasts` from now, unless it is
-// already shut out for longer.
+// already shut out for longer. A seed, or a node this node's owner named,
+// is never shut out, whoever asks: every path that refuses an address ends
+// here, and one of them used not to look (outside review, round 13,
+// finding 1).
 func refusePeer(key string, lasts time.Duration) {
+	if isNeverRefused(key) {
+		return
+	}
 	until := time.Now().Add(lasts)
 	BlacklistMutex.Lock()
 	if _, known := MaliciousIPBlacklist[key]; !known && len(MaliciousIPBlacklist) >= refusalsKept {
@@ -219,7 +257,12 @@ var peerGood = struct {
 // placed on its chain.
 func noteGoodBlockFrom(ip string) {
 	key := limitKey(ip)
-	if key == "" {
+	// An address that is shut out at this moment earns nothing. A block of
+	// its that was kept waiting for its parent, and placed after the
+	// address had been shut out for another, used to give it a record that
+	// outlasted the refusal by most of a day (outside review, round 13,
+	// finding 11).
+	if key == "" || peerIsBanned(key) {
 		return
 	}
 	peerGood.Lock()
@@ -234,6 +277,7 @@ func noteGoodBlockFrom(ip string) {
 		delete(peerGood.at, oldest)
 	}
 	peerGood.at[key] = time.Now()
+	atomic.StoreInt32(&goodRecordsChanged, 1)
 }
 
 // peerHasGoodRecord reports whether an address delivered a block this node
@@ -251,7 +295,10 @@ func peerHasGoodRecord(ip string) bool {
 func forgetGoodRecord(ip string) {
 	key := limitKey(ip)
 	peerGood.Lock()
-	delete(peerGood.at, key)
+	if _, known := peerGood.at[key]; known {
+		delete(peerGood.at, key)
+		atomic.StoreInt32(&goodRecordsChanged, 1)
+	}
 	peerGood.Unlock()
 }
 
@@ -261,6 +308,7 @@ func pruneGoodRecords(now time.Time) {
 	for key, at := range peerGood.at {
 		if now.Sub(at) >= goodRecordLasts {
 			delete(peerGood.at, key)
+			atomic.StoreInt32(&goodRecordsChanged, 1)
 		}
 	}
 	peerGood.Unlock()
@@ -280,6 +328,110 @@ var (
 	refusedPeersChanged int32 // 1 when the file no longer says what the table holds
 	refusedPeersOnce    sync.Once
 )
+
+// goodRecordsChanged is 1 when the file of good records no longer says what
+// the table holds.
+var goodRecordsChanged int32
+
+// savedGoodRecord is one line of the file of good records.
+type savedGoodRecord struct {
+	Address string `json:"address"`
+	At      int64  `json:"at"` // seconds since 1970
+}
+
+// goodRecordsFile is where good records are kept over a restart: beside the
+// list of known nodes, and named after it.
+//
+// They were kept in memory only. A seed that was restarted then took every
+// miner connected to it for a newcomer: it kept none of them when the
+// places to be asked were crowded, and held their large messages to the
+// newcomers' half of the room, at the very moment it had the most to fetch
+// from them (outside review, round 13, findings 3 and 6).
+func goodRecordsFile() string {
+	if Params.PeerCacheFile == "" {
+		return ""
+	}
+	return strings.TrimSuffix(Params.PeerCacheFile, ".json") + "_good.json"
+}
+
+// loadGoodRecords reads the file of good records into the table and reports
+// how many it took. Read as carefully as the file of refusals: only so much
+// of it, only names that are addresses, none dated ahead of the clock, none
+// older than a good record lasts, and none for an address that is shut out.
+func loadGoodRecords() int {
+	path := goodRecordsFile()
+	if path == "" {
+		return 0
+	}
+	info, err := os.Stat(path)
+	if err != nil || info.Size() > refusedPeersFileLimit {
+		return 0
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return 0
+	}
+	var stored []savedGoodRecord
+	if json.Unmarshal(raw, &stored) != nil {
+		return 0
+	}
+	now := time.Now()
+	taken := 0
+	for _, entry := range stored {
+		if taken >= goodRecordsKept {
+			break
+		}
+		if !looksLikeLimitKey(entry.Address) || peerIsBanned(entry.Address) {
+			continue
+		}
+		at := time.Unix(entry.At, 0)
+		if at.After(now) {
+			at = now
+		}
+		if now.Sub(at) >= goodRecordLasts {
+			continue
+		}
+		peerGood.Lock()
+		if at.After(peerGood.at[entry.Address]) {
+			peerGood.at[entry.Address] = at
+		}
+		peerGood.Unlock()
+		taken++
+	}
+	return taken
+}
+
+// saveGoodRecords writes the good records still running to the file, and
+// reports whether it could.
+func saveGoodRecords() bool {
+	path := goodRecordsFile()
+	if path == "" {
+		return true
+	}
+	now := time.Now()
+	peerGood.Lock()
+	stored := make([]savedGoodRecord, 0, len(peerGood.at))
+	for key, at := range peerGood.at {
+		if now.Sub(at) < goodRecordLasts {
+			stored = append(stored, savedGoodRecord{Address: key, At: at.Unix()})
+		}
+	}
+	peerGood.Unlock()
+	sort.Slice(stored, func(i, j int) bool { return stored[i].Address < stored[j].Address })
+	data, err := json.MarshalIndent(stored, "", "  ")
+	if err != nil {
+		return false
+	}
+	temporary := path + ".tmp"
+	if err := os.WriteFile(temporary, data, 0644); err != nil {
+		return false
+	}
+	if err := os.Rename(temporary, path); err != nil {
+		_ = os.Remove(temporary)
+		return false
+	}
+	return true
+}
 
 // refusedPeersFile is where refusals are kept: beside the list of known
 // nodes, and named after it.
@@ -337,21 +489,33 @@ func loadRefusedPeers() int {
 	}
 	now := time.Now()
 	longest := now.Add(peerBanDuration)
+	// A seed, or a node the owner named, is not shut out from the file
+	// either: the list of seeds may have changed since it was written.
+	exempt := neverRefusedKeys()
 	taken := 0
+	// altered is true when the table does not say what the file says: an
+	// entry was passed over, or cut down to ten minutes. The file is then
+	// written again. It was not, and an entry with a date far ahead (the
+	// clock was wrong when it was written) shut its address out for ten
+	// minutes more at every start (outside review, round 13, finding 5).
+	altered := false
 	BlacklistMutex.Lock()
 	for _, entry := range stored {
 		if taken >= refusalsKept {
+			altered = true
 			break
 		}
-		if !looksLikeLimitKey(entry.Address) {
+		if !looksLikeLimitKey(entry.Address) || exempt[entry.Address] {
+			altered = true
 			continue
 		}
 		until := time.Unix(entry.Until, 0)
 		if !until.After(now) {
+			altered = true
 			continue
 		}
 		if until.After(longest) {
-			until = longest
+			until, altered = longest, true
 		}
 		if until.After(MaliciousIPBlacklist[entry.Address]) {
 			MaliciousIPBlacklist[entry.Address] = until
@@ -359,6 +523,9 @@ func loadRefusedPeers() int {
 		taken++
 	}
 	BlacklistMutex.Unlock()
+	if altered {
+		atomic.StoreInt32(&refusedPeersChanged, 1)
+	}
 	return taken
 }
 
@@ -404,9 +571,16 @@ func startRefusedPeers() {
 			announceNetworkStatus(fmt.Sprintf("🚫 [PEERS] %d address(es) this node had shut out when it was stopped are still shut out, for ten minutes at most.", taken))
 		}
 		go func() {
+			// The good records are read here, after the refusals, so that
+			// an address that is shut out is given none.
+			loadGoodRecords()
 			failing := false
 			for {
 				time.Sleep(refusedPeersSaveEvery)
+				// Tried again at the next round if it could not be written.
+				if atomic.CompareAndSwapInt32(&goodRecordsChanged, 1, 0) && !saveGoodRecords() {
+					atomic.StoreInt32(&goodRecordsChanged, 1)
+				}
 				if !atomic.CompareAndSwapInt32(&refusedPeersChanged, 1, 0) {
 					continue
 				}
@@ -448,46 +622,61 @@ var pooledPlaces = struct {
 // whether it did.
 //
 // While there are places free, whoever comes gets one. When all are taken,
-// an address with a good record is given the place of one without: the
-// connection opened last among those, on the reckoning that whoever fills
-// the places to shut others out arrives after the nodes that were already
-// there. That connection is closed. An address without a good record is
-// turned away, as it always was, and so cannot push anybody out.
+// an address with a good record is given the place of one without, chosen
+// by lot among them. That connection is closed. An address without a good
+// record is turned away, as it always was, and so cannot push anybody out.
+//
+// By lot, because nothing tells an idle connection that is there to fill a
+// place from an honest node that has not delivered a block yet. The one
+// opened last used to make way. Then whoever filled the places first was
+// never touched, and each node that joined afterwards was put out again and
+// again (outside review, round 13, finding 8).
+//
+// The count of places (MaxMeshConnectionPool) and the list of who holds
+// them are changed together, under one lock. A connection that ended used
+// to be struck off the list before its place was counted as free, and in
+// between a newcomer found "every place taken" and put out a holder for
+// nothing.
 //
 // One address is given another's place at most once in placeTakingEvery.
 // Without that, an address with a good record could come and go and push
 // out whoever connected last each time it came back.
 func takePooledPlace(conn net.Conn, who string) bool {
+	hasRecord := peerHasGoodRecord(who)
+	pooledPlaces.Lock()
 	select {
 	case MaxMeshConnectionPool <- struct{}{}:
-		pooledPlaces.Lock()
 		pooledPlaces.held[conn] = &pooledPlace{who: who, since: time.Now()}
 		pooledPlaces.Unlock()
 		return true
 	default:
 	}
-	if !peerHasGoodRecord(who) {
-		return false
-	}
-	pooledPlaces.Lock()
-	if time.Since(pooledPlaces.tookAt[who]) < placeTakingEvery {
+	if !hasRecord || time.Since(pooledPlaces.tookAt[who]) < placeTakingEvery {
 		pooledPlaces.Unlock()
 		return false
 	}
-	var makesWay net.Conn
-	var makesWayPlace *pooledPlace
+	type holder struct {
+		conn  net.Conn
+		place *pooledPlace
+	}
+	var without []holder
 	for other, place := range pooledPlaces.held {
-		if peerHasGoodRecord(place.who) {
-			continue
-		}
-		if makesWay == nil || place.since.After(makesWayPlace.since) {
-			makesWay, makesWayPlace = other, place
+		if !peerHasGoodRecord(place.who) {
+			without = append(without, holder{other, place})
 		}
 	}
-	if makesWay == nil {
+	if len(without) == 0 {
 		pooledPlaces.Unlock()
 		return false
 	}
+	// In the order they came, so that a test can say which one the lot
+	// falls on.
+	sort.Slice(without, func(i, j int) bool { return without[i].place.since.Before(without[j].place.since) })
+	lot := choosePlaceToTake(len(without))
+	if lot < 0 || lot >= len(without) {
+		lot = 0
+	}
+	makesWay, makesWayPlace := without[lot].conn, without[lot].place
 	// The place passes straight to the newcomer: the connection that made
 	// way no longer holds one, and gives none back when it ends.
 	delete(pooledPlaces.held, makesWay)
@@ -509,10 +698,17 @@ func takePooledPlace(conn net.Conn, who string) bool {
 // give back.
 func givePooledPlaceBack(conn net.Conn) {
 	pooledPlaces.Lock()
-	_, holds := pooledPlaces.held[conn]
+	defer pooledPlaces.Unlock()
+	if _, holds := pooledPlaces.held[conn]; !holds {
+		return
+	}
 	delete(pooledPlaces.held, conn)
-	pooledPlaces.Unlock()
-	if holds {
-		<-MaxMeshConnectionPool
+	select {
+	case <-MaxMeshConnectionPool:
+	default:
 	}
 }
+
+// choosePlaceToTake draws the lot in takePooledPlace: which of n holders
+// without a good record makes way. A test puts its own in.
+var choosePlaceToTake = func(n int) int { return rand.Intn(n) }

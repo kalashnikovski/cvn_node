@@ -83,29 +83,54 @@ func blockCarriesBadWork(b Block) bool {
 	// While the chain is being changed, what this reads from it may be
 	// half-way between two states, and nothing is certain enough to hold
 	// against a peer.
+	if atomic.LoadInt32(&IsSyncingActive) == 1 || !IsHeartbeatHeight(b.Index) {
+		return false
+	}
+	// The chain is held still while the block this one builds on, and the
+	// difficulty asked of it, are read. They used to be read with nothing
+	// held. A chain that changed between the two readings gave a figure
+	// worked out from two different chains, and the honest sender of a
+	// sound block was shut out for it (outside review, round 13,
+	// finding 1).
+	StateMutex.RLock()
 	if atomic.LoadInt32(&IsSyncingActive) == 1 {
+		StateMutex.RUnlock()
 		return false
 	}
 	tip := GetLatestBlockInternal()
-	if tip.Hash == "" || !IsHeartbeatHeight(b.Index) {
-		return false
-	}
 	// The block this one builds on, if we hold it: our tip, or our tip's
 	// parent when the block is a rival to our tip.
 	var parent Block
+	attaches := false
 	switch {
+	case tip.Hash == "":
 	case b.Index == tip.Index+1 && b.PrevHash == tip.Hash:
-		parent = tip
+		parent, attaches = tip, true
 	case b.Index == tip.Index && b.PrevHash == tip.PrevHash && b.Hash != tip.Hash && tip.Index > 0:
 		parent = GetBlockByHeightFromDB(tip.Index - 1)
-		if parent.Hash != b.PrevHash {
-			return false
-		}
-	default:
+		attaches = parent.Hash == b.PrevHash
+	}
+	expected, certain := 0, false
+	if attaches {
+		expected = CalculateNextDifficulty(parent, b.Timestamp)
+		// A difficulty that does not match is certain only if every block
+		// the rule reads was there to be read (see
+		// difficultyRecordsReadable).
+		certain = b.Difficulty == expected || difficultyRecordsReadable(parent)
+	}
+	StateMutex.RUnlock()
+	if !attaches || !certain {
 		return false
 	}
-	expected := CalculateNextDifficulty(parent, b.Timestamp)
-	return b.Difficulty != expected || b.Hash != CalculateHash(b) || !BlockProofValid(b, expected)
+	if b.Difficulty != expected || b.Hash != CalculateHash(b) {
+		return true
+	}
+	// A proof that could not be checked here (no key block, no memory for
+	// an engine) is not a false proof. It used to count as one, so that a
+	// node short of memory shut out every node that sent it the next block,
+	// its seeds among them.
+	valid, checked := blockProofJudged(b, expected, "")
+	return checked && !valid
 }
 
 // banPeer refuses a peer's connections for peerBanDuration. Whatever good
@@ -115,6 +140,16 @@ func banPeer(ip, reason string) {
 		return
 	}
 	ip = limitKey(ip)
+	if isNeverRefused(ip) {
+		// A seed, or a node this node's owner named. It passes on only
+		// what it has checked, so the likelier reason is on this side: a
+		// release that reads the rules differently, or a file that is
+		// damaged. And a miner that shut its seeds out would have nobody
+		// left to talk to: every seed passes on the same block, so all of
+		// them would go at once. The owner is told instead.
+		sayTrustedNodeKept(ip, reason)
+		return
+	}
 	refusePeer(ip, peerBanDuration)
 	forgetGoodRecord(ip)
 	noteNetworkEvent(fmt.Sprintf("🚫 [PEERS] %s %s. Refusing it for %d minutes.", ip, reason, int(peerBanDuration/time.Minute)))
