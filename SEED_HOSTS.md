@@ -37,10 +37,12 @@ A seed cannot change a rule, make a bad block valid or spend anyone's coins.
 The program does treat a seed differently from other nodes in three ways. These are what a host is being trusted with, and what a miner should know.
 
 1. **A seed is never shut out.** A node refuses, for a while, another node that keeps sending it bad messages. It never refuses a seed: when a seed sends something wrong, the likelier cause is that the two run different releases. So a faulty seed can waste other nodes' time without being dropped.
-2. **A seed sees the internet addresses of private miners.** A miner is private unless its owner chooses otherwise: it connects to the seeds and is passed on to nobody. The seeds have to see its address to send it blocks. A host is asked not to keep those addresses or pass them on (section 5). Nothing in the program can make sure of that.
-3. **Two seeds settle a new private node's first download.** A private node asks nobody but the seeds, so it takes the chain it first downloads as its own once two different seeds hold it. One faulty seed cannot hold it on a wrong chain. Two seeds acting together could. A node whose owner names another node with `--connect` does not depend on the seeds for this, and neither does a public node (see "If the seed nodes cannot be reached, or you do not trust them" in the [Installation Guide](Installation_Guide.md)).
+2. **A seed sees the internet addresses of private miners, and can tie them to their coins.** A miner is private unless its owner chooses otherwise: it connects to the seeds and is passed on to nobody. The seeds have to see its address to send it blocks. A private miner also sends the blocks it finds up to the seeds, so a seed can tell which internet address a block came from, and the block names the CVN address it pays. A wallet that asks a seed for a balance shows it the same link. A host is asked not to keep any of this or pass it on (section 5). Nothing in the program can make sure of that.
+3. **Two seeds settle a new private node's first download.** A private node asks nobody but the seeds, so it takes the chain it first downloads as its own once two different seeds hold it. One faulty seed cannot hold it on a wrong chain. Two seeds acting together could.
 
-**For miners.** Each seed you connect to sees your address, and this page says who runs each one. More hosts means more people who see it. That is the cost of not depending on one person.
+A public node is settled differently: it waits until one node that is not a seed holds the same chain. That node can be anyone's, a seed host's own second machine included, so this protects against the seeds alone and against nothing more. A private node whose owner names another node with `--connect` is settled by that node or by two seeds, whichever answers first. Naming a node you trust adds a way; it does not take the seeds' way out. See "If the seed nodes cannot be reached, or you do not trust them" in the [Installation Guide](Installation_Guide.md).
+
+**For miners.** Each seed you connect to sees your internet address, and can tell which CVN address you mine to once you find a block. This page says who runs each one. More hosts means more people who see it. That is the cost of not depending on one person. Two more things to know: if no seed answers for a minute and a half, a private node connects to the public nodes it knows of as well, and those see its address; and a seed still running a release from before private nodes existed passes addresses on as it always did.
 
 ## 4. Start with a public node
 
@@ -57,7 +59,7 @@ Someone who wants to host a seed runs a public node for at least four weeks firs
 - **It does not mine.**
 - **Kept up to date.** Updated within 7 days of a release, and always before a height at which a rule changes ([UPGRADES.md](UPGRADES.md) says how such a change is announced).
 - **The host can be reached.** On the project's Discord or on GitHub, and answers within 7 days.
-- **The addresses it sees stay with it.** The host does not keep, publish or pass on the addresses of the nodes that connect to the seed.
+- **What it sees stays with it.** The host does not keep, publish or pass on the internet addresses of the nodes that connect to the seed, or which CVN address any of them mines to.
 - **Named in public.** By name, or by a handle people know, with the place the server is in. This page lists every seed and who runs it.
 - **One seed for each host.** In a different hosting company and a different country from the seeds already on the list. Today that means not Vultr, and not one of the five countries in section 2.
 

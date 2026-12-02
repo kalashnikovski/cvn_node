@@ -9,8 +9,7 @@
   "algo": null,
   "hashrate": {
     "total": [null, null, null],
-    "highest": null,
-    "threads": []
+    "highest": null
   },
   "results": {
     "diff_current": 0,

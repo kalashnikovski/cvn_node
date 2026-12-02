@@ -24,6 +24,9 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        # Nothing after this step needs to speak to GitHub as this run.
+        with:
+          persist-credentials: false
 
       # With a stand-in for the miner. RIG_TESTS_ALL makes a test that could
       # not be run count as a failure. A failing test is also written as a

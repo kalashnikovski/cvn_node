@@ -10,7 +10,7 @@ A rule of the chain decides which blocks and transfers are valid. If such a rule
 - **No change without a program.** A rule changes only at a block height written into a published release, with the change described in plain words. Nothing is switched on from outside.
 - **No change by surprise.** The height is announced as this page says, before it is reached.
 
-A node that is not updated keeps the old rules. That is every node's right. It also means the node parts from the others at the height of the change; section 5 says what follows.
+A node that is not updated keeps the old rules. That is every node's right. It also means the node may part from the others at the height of the change; section 5 says what follows.
 
 ## 2. How much warning
 
@@ -70,7 +70,8 @@ What to do: install release v5.1.0 before then.
   The SHA-256 sums of its programs are in the release.
 
 If you do not update: your node keeps the old rule. From block 250,000
-it no longer follows the same chain as nodes that updated.
+it may judge blocks differently from nodes that updated, and may stop
+following their chain.
 
 Miners: update and start as usual. Nothing else changes.
 Pools: update the pool's node before the height.
@@ -85,11 +86,14 @@ The release and the height in it are made up, to show the form.
 
 ## 5. If a node is not updated in time
 
-The old program keeps the old rule. From the height on, it and the updated nodes no longer agree about which blocks are valid. The old node either stops receiving blocks it accepts, or follows a chain made only by others who did not update.
+The old program keeps the old rule. From the height on, it and the updated nodes can disagree about which blocks are valid. What follows depends on the change:
+
+- **The change allows something the old rule forbids.** The old node refuses the new blocks. It either stops receiving blocks it accepts, or follows a chain made only by others who did not update.
+- **The change only forbids something the old rule allows.** The old node still accepts the updated nodes' blocks, and goes on following their chain while it has the most work. Blocks the old node mines itself may be refused by everyone else.
 
 Coins held before the height are the same coins on the updated chain. Updating late does not lose them.
 
-What to do: install the release and start the program. If the node had gone on for more than 100 blocks under the old rule, it will not give those blocks up by itself, because a node does not replace more than 100 of its own blocks. Then stop it, delete its chain file, and start it again: it downloads the chain afresh. Your wallet is not in that file.
+What to do: install the release and start the program. If the node had gone on for more than 100 blocks under the old rule, it will usually not give those blocks up by itself, because a node does not replace more than 100 of its own blocks. Its log says so when that happens, and says what to do: stop it, delete its chain file, and start it again, and it downloads the chain afresh. Your wallet is not in that file. The one exception is a node whose first download had not yet been confirmed by another node: it does not count those blocks as its own, and takes up the updated chain by itself.
 
 What a late miner does lose is the blocks it mined after the height under the old rule. They are not part of the updated chain.
 
@@ -97,7 +101,7 @@ What a late miner does lose is the blocks it mined after the height under the ol
 
 - **Miners.** Update when the release is published. There is no reason to wait for the height: the release follows the old rule until then.
 - **Pools.** Update the pool's node well before the height, and tell your miners when you have. A miner at a pool needs no update for a rule change unless the notice says so.
-- **Exchanges.** Update before the height. Stop deposits and withdrawals 100 blocks before it, and open them again once your node has passed it by 100 blocks. See [EXCHANGE_GUIDE.md](EXCHANGE_GUIDE.md).
+- **Exchanges.** Update before the height. Stop deposits and withdrawals 100 blocks before it, and open them again once your node has passed it by 100 blocks. When a deposit is final in ordinary times is in [EXCHANGE_GUIDE.md](EXCHANGE_GUIDE.md).
 - **Seed hosts.** Update before the height, always. A seed on the old rule would send new nodes the wrong way. See [SEED_HOSTS.md](SEED_HOSTS.md).
 
 ## 7. Releases that change no rule
@@ -110,7 +114,7 @@ These would make a rule change safer, and none of them is built:
 
 - **The program does not tell you a newer release exists.** A node does not say which release it runs, and does not learn what others run.
 - **No countdown.** A release that carries a rule change does not yet print how many blocks remain until its height.
-- **A node left behind is not told why.** It sees that blocks stopped coming, or that seeds disagree with it, and does not say that the likely cause is a missed update.
+- **A node left behind is told only in part.** When a seed sends it a block that it reads as breaking a rule, it says on its screen that it and the network may be reading the rules differently, and to check that it runs the release the network runs. It does not name the release to install. And it says nothing when a change only forbids something, because then it sees no block it would refuse.
 
 Until they are built, the places in section 3 are the only way to learn of a change. Follow at least one of them.
 

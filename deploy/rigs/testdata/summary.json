@@ -9,10 +9,7 @@
   "algo": "rx/0",
   "hashrate": {
     "total": [17900, 17850.5, 17820.25],
-    "highest": 18002.3,
-    "threads": [
-      [1118.7, 1115.2, 1113.9]
-    ]
+    "highest": 18002.3
   },
   "results": {
     "diff_current": 50000,

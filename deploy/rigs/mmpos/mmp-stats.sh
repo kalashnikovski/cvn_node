@@ -8,12 +8,14 @@
 # the port mmp-launch.sh started it with. Neither argument is needed. A miner
 # that does not answer is reported with a speed of nought.
 
-cd "$(dirname "$0")" || exit 1
+# Its own folder is found from the script's own name and nothing is left
+# changed, so that it works whether mmpOS runs it or includes it.
+stats_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # shellcheck source=deploy/rigs/mmpos/mmp-external.conf
-. ./mmp-external.conf
+. "$stats_dir/mmp-external.conf"
 
 api_port=60170
-[[ -r api-port ]] && read -r api_port < api-port
+[[ -r $stats_dir/api-port ]] && read -r api_port < "$stats_dir/api-port"
 [[ $api_port =~ ^[0-9]+$ ]] || api_port=60170
 
 raw=$(curl --connect-timeout 2 --max-time 5 --silent --noproxy '*' "http://127.0.0.1:${api_port}/2/summary")

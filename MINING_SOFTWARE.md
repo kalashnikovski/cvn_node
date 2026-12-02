@@ -140,11 +140,15 @@ A CVN node hands out work on its own port, in the JSON lines that XMRig sends an
 | Development network | 28083 |
 | Main network | not set yet |
 
-A node that mines for itself listens on `127.0.0.1` only. A pool listens for miners elsewhere. The pool is part of the node; see [POOL_GUIDE.md](POOL_GUIDE.md).
+A node that mines for itself listens on `127.0.0.1`, unless it is started with `--mining-listen ADDRESS`, for example `0.0.0.0` to serve other machines. A pool listens for miners elsewhere. The pool is part of the node; see [POOL_GUIDE.md](POOL_GUIDE.md).
+
+A miner on another machine, at a pool or at a node that serves other machines, is held to limits. One internet address may hold 32 connections, and there may be 2,000 in all. An address that sends 100 answers without the work within ten minutes, over all its connections, is refused for ten minutes.
 
 ### Logging in
 
 The `login` is the CVN address to pay. Anything after a `.` or a `+` in it is dropped, so a worker name may follow the address. Other fields are not read. A login that is not a CVN address is refused and the connection closed. One connection mines for one address.
+
+A node that is still catching up with the network has no work to give. It answers a login with `the node is not ready to hand out work yet` and closes the connection. Wait a little and connect again.
 
 ```json
 {"id":1,"jsonrpc":"2.0","method":"login","params":{"login":"CVN_ADDRESS","pass":"x","agent":"your-miner/1.0"}}
@@ -175,6 +179,8 @@ The node sends a new job when the chain's newest block changes, and at least eve
 ```json
 {"jsonrpc":"2.0","method":"job","params":{"blob":"...","job_id":"3","target":"...","algo":"rx/0","height":2,"seed_hash":"..."}}
 ```
+
+While the node is catching up with the network, or its newest block is dated ahead of its clock, it can build no work and sends none.
 
 A miner may also ask with the method `getjob`. Asked more than once a second, the node answers with the job it sent last. The last eight jobs sent on a connection can still be answered, unless the chain has moved on.
 
@@ -207,8 +213,25 @@ The messages a refusal can carry:
 | `malformed nonce` | the nonce is not 8 hex digits |
 | `stale job: ...` | the chain moved on, or the node is catching up with the network |
 | `block rejected` | the block met the target and was still not valid |
+| `log in with a CVN wallet address: ...` | the login is not a CVN address. The connection is closed |
+| `the node is not ready to hand out work yet` | the node cannot build work yet. The connection is closed |
+| `this connection is already logged in as ...` | a second login named another address. Connect again to mine for it |
+| `log in first` | an answer came before a login. The connection is closed |
+| `no work available` | `getjob` was asked while the node could build no work |
+| `unknown method` | the method is not `login`, `submit`, `getjob` or `keepalived` |
 
-A pool has a few more, about shares. They are in [POOL_GUIDE.md](POOL_GUIDE.md).
+A pool checks an answer in a different order, and has messages of its own:
+
+| Message | Meaning |
+|---|---|
+| `stale job: the pool is waiting for the network` | the pool has fallen behind the network and takes no answers until it has caught up |
+| `stale job: the pool's division has changed` | the job was made when the pool held nobody else's shares. Take the newest job |
+| `duplicate share` | this nonce was already handed in for this job. It counts with `low difficulty share` toward the thirty |
+| `malformed job` | the pool's own fault: the job could not be put together again |
+| `the pool could not check this share` | the pool's own fault: it could not work out the hash |
+| `the pool could not record this share` | the pool's own fault: the share was good and was not written down |
+
+On a pool, an answer to work the chain has left behind is told `stale job: the chain has moved on` before its hash is checked, so it never counts against the miner. A node that mines for itself checks the hash first. And a pool answers `OK` to every share that meets the miner's own target, including one that would have been a block and was then refused.
 
 ### Staying connected
 

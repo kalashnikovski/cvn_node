@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Builds the packages that let a rig system run the CVN edition of XMRig:
 #
-#   xmrig_cvn-6.26.0_2.tar.gz          for HiveOS
-#   xmrig_cvn-6.26.0_2_mmpos.tar.gz    for mmpOS
+#   xmrig_cvn-6.26.0_2r1.tar.gz          for HiveOS
+#   xmrig_cvn-6.26.0_2r1_mmpos.tar.gz    for mmpOS
 #   SHA256SUMS_RIG_PACKAGES            the SHA-256 sum of each
 #
 # Run it from anywhere:
@@ -34,8 +34,15 @@ MINER_SHA256="7782052f46500678aa06d5e798ea8e9b0e9ff0febc51a1048559cb280b67fd8d"
 MINER_URL="https://github.com/kalashnikovski/cvn-xmrig/releases/download/$MINER_TAG/$MINER_FILE"
 
 # The packages' version: the miner's tag, without the dash HiveOS would read
-# as the end of the miner's name.
-PACKAGE_VERSION="6.26.0_2"
+# as the end of the miner's name, and then a revision of the packages' own.
+#
+# RAISE THE REVISION (r1, r2, ...) WITH EVERY CHANGE TO A FILE THAT GOES INTO
+# A PACKAGE. A rig that has installed a package never fetches another under
+# the same file name: HiveOS goes by the name alone, and mmpOS by the address.
+# A mended package under an old name would reach nobody who already has it.
+# The same version is written in hiveos/h-manifest.conf and
+# mmpos/mmp-external.conf, and this script refuses to build if they differ.
+PACKAGE_VERSION="6.26.0_2r1"
 # The date given to every file in a package: when the miner was released.
 PACKAGE_TIME="2026-11-14 04:46:52Z"
 
@@ -59,6 +66,14 @@ out=$(cd "$out" && pwd)
 
 work=$(mktemp -d)
 trap 'rm -r -f "$work"' EXIT
+
+# The sum written above must be the one the mining guide publishes for the
+# miner. Where the guide is at hand, as it is in the repository, hold the two
+# together, so that one cannot change without the other.
+guide="$here/../../MINING_GUIDE.md"
+if [[ -f $guide ]] && ! grep -q -F "$MINER_SHA256  $MINER_FILE" "$guide"; then
+	stop "MINING_GUIDE.md does not give the sum $MINER_SHA256 for $MINER_FILE. This script and the guide must agree."
+fi
 
 # --- The miner ---------------------------------------------------------------
 

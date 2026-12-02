@@ -23,10 +23,10 @@ Covenant Standard (CVN) is a coin with its own chain, written from scratch, that
 | Supply | 486,727,500 CVN, exactly, and no more after about 49 years |
 | Set aside for founders, investors or a foundation | nothing |
 | Sold in advance | nothing |
-| Fees | The sender chooses, and nothing is allowed. A fifth of every block is kept for transfers that pay nothing |
-| Smallest amount | 0.00000001 CVN |
-| Unmoved coins | A coin not moved for seven years has a fifth set aside. Its owner has seven more years to take it back. After that it goes, slowly, to the miners |
-| Programs | Windows and Linux. One program is the node, the miner and a wallet. A desktop wallet comes with it |
+| Fees | The sender chooses, and a fee of zero is allowed. A fifth of every block is kept for transfers that pay nothing |
+| Smallest unit | 0.00000001 CVN. The smallest coin that can be sent or held is 0.0001 CVN |
+| Unmoved coins | A coin not moved for seven years has a fifth set aside. Its owner has seven more years to take it back. After that it goes, slowly, to the miners. A coin too small to lose a fifth, under about 0.000125 CVN, has all of it set aside on the same terms |
+| Programs | Windows and Linux. One program is the node, the miner and a wallet. On Windows a desktop wallet comes with it |
 | Source code | Open, MIT licence, written in Go: https://github.com/kalashnikovski/cvn_node |
 | Site | https://covenantstandard.online |
 | The project's accounts | [@CVNStandard on X](https://x.com/CVNStandard) and its [Discord server](https://discord.gg/7YZwyjnAvF). There are no others |
@@ -68,7 +68,7 @@ What to keep in mind when you say a figure:
 
 - **It is an average.** A machine mining by itself is paid a whole block when it finds one and nothing in between. A small machine on a busy network can wait days. A pool evens that out and pays the same over time.
 - **It falls as others join.** The same machine earns half as much when the network's speed doubles.
-- **Measure, do not quote.** Speeds differ a great deal between machines and settings. The only figure the project has measured itself is one 16-core desktop processor (a Ryzen 9 7950X3D, large pages on): about 16,400 hashes a second with the built-in miner and about 17,900 with the faster one. Show your own dashboard.
+- **Measure, do not quote.** Speeds differ a great deal between machines and settings. The only processor the project has measured itself is one 16-core desktop (a Ryzen 9 7950X3D): with large pages on, about 16,400 hashes a second with the built-in miner and about 17,900 with the faster one. The [Mining Guide](MINING_GUIDE.md) has its other figures for that machine. Show your own dashboard.
 - **Coins on a test network have no value,** however many there are.
 
 ## 5. A three-minute script

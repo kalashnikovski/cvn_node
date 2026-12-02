@@ -22,7 +22,7 @@ He will mine from the first block, like anyone else, with the published programs
 
 The difficulty rule is built so that the first blocks are not cheap. In the project's tests, a thousand times the expected mining power still gives about one day's coins on the first day ([FAIR_LAUNCH.md](FAIR_LAUNCH.md), section 3).
 
-He has the advantage every first miner has: he will be ready on the hour. He has no other. His machines are not seeds and have no better place on the network than anyone's.
+He has the advantage every first miner has: he will be ready on the hour. The published programs give his machines no better place on the network than anyone's, and his miners are not seeds. He does run all six seeds; what a seed can and cannot do is question 10.
 
 **4. What will the maintainer do with the coins he mines? Will he sell?**
 
@@ -76,13 +76,13 @@ What he does control is what the project's releases contain and what the six see
 
 **10. All six seeds are run by one person. What can he do with that?**
 
-A seed cannot change a rule, make a bad block valid or spend anyone's coins. It does see the internet addresses of the private miners that connect to it. It is never shut out by other nodes. And two seeds together settle what a newly started private node first downloads.
+A seed cannot change a rule, make a bad block valid or spend anyone's coins. It does see the internet addresses of the private miners that connect to it, and once a miner finds a block it can tell which CVN address that miner pays. It is never shut out by other nodes. And two seeds together settle what a newly started private node first downloads.
 
-A node whose owner names another node with `--connect`, and any public node, does not depend on the seeds for that. One outside host will be taken on the CVN Testnet, on published conditions. All of this is in [SEED_HOSTS.md](SEED_HOSTS.md).
+A public node is not settled by the seeds alone: it waits for one node that is not a seed to hold the same chain. A private node's owner can name a node they trust with `--connect`, which adds a second way to be settled. One outside host will be taken on the CVN Testnet, on published conditions. All of this is in [SEED_HOSTS.md](SEED_HOSTS.md).
 
 **11. The maintainer runs a pool as well. Why should I trust it?**
 
-Nobody has to use it: mining by yourself works the same. It takes no fee. Every block it finds pays the miners in the block itself, so those coins never pass through the pool. Only parts too small for a block go to the pool's address and are paid on from there, and all of it can be checked on its page and on the chain. Anyone may run a pool with the same program ([POOL_GUIDE.md](POOL_GUIDE.md)).
+Nobody has to use it: mining by yourself works the same. The pool takes no fee. Every block it finds pays the miners in the block itself, so those coins never pass through the pool. Parts under 0.01 CVN, and the parts of miners beyond the fifty a block can pay, go to the pool's address and are paid on from there. Each such payment carries a transfer fee of 0.001 CVN, shared among those it pays, which goes to whoever mines the block that holds it. All of it can be checked on the pool's page and on the chain. Anyone may run a pool with the same program ([POOL_GUIDE.md](POOL_GUIDE.md)).
 
 ## About safety
 
@@ -108,7 +108,7 @@ No. There is no recovery. The 24 words are the key. They are shown once and save
 
 **16. Is the seven-year rule a way of taking people's coins?**
 
-A coin that its owner moves is never touched: moving it, even to yourself, starts the count again. A coin left unmoved for seven years has a fifth set aside, and its owner has seven more years to take that fifth back, losing nothing. Only after that does it go, slowly, to the miners.
+A coin that its owner moves is never touched: moving it, even to yourself, starts the count again. A coin left unmoved for seven years has a fifth set aside, and its owner has seven more years to take that fifth back, losing nothing. Only after that does it go, slowly, to the miners. A coin too small to lose a fifth and still be a coin, under about 0.000125 CVN, has all of it set aside, on the same terms.
 
 The purpose is that coins lost for good return to the people securing the network, where on other chains they are simply gone. See the design paper, sections 5 and 6.
 

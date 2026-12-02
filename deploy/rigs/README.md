@@ -19,16 +19,18 @@ In a flight sheet, choose the miner **Custom** and open **Setup Miner Config**:
 | Field | Value |
 |---|---|
 | Miner name | `xmrig_cvn`. HiveOS fills it in from the installation URL |
-| Installation URL | `https://github.com/kalashnikovski/cvn-xmrig/releases/download/cvn-6.26.0-2/xmrig_cvn-6.26.0_2.tar.gz` |
+| Installation URL | `https://github.com/kalashnikovski/cvn-xmrig/releases/download/cvn-6.26.0-2/xmrig_cvn-6.26.0_2r1.tar.gz` |
 | Hash algorithm | Leave it empty if HiveOS lets you, or choose `randomx`. It is a label in HiveOS; the miner does not use it |
 | Wallet and worker template | `%WAL%.%WORKER_NAME%`, or `%WAL%` alone |
 | Pool URL | The pool's name and port, for example `pool.example.org:18083` |
 | Pass | `x`, or leave it empty |
-| Extra config arguments | Empty, or options of XMRig set apart by spaces, for example `-t 8` to use eight threads |
+| Extra config arguments | Empty, or options of XMRig set apart by spaces, for example `-t 8` to use eight threads. Not `-o`, `-u` or any option beginning `--http`: the pool, the wallet and the port come from the fields above |
 
 The flight sheet's wallet is your CVN address. A worker's name after a dot is allowed: the pool pays the address and ignores the rest.
 
 HiveOS takes the miner's name and version from the file name, so the installation URL must be the one above, unchanged.
+
+A rig that has installed a package does not fetch another under the same file name. So a mended package always has a new name: the `r1` at the end becomes `r2`, and so on. To take a newer one, put its address in the flight sheet.
 
 The miner's log is on its screen (`miner` on the rig) and in `/var/log/miner/xmrig_cvn/xmrig_cvn.log`. The options it was started with are in `/hive/miners/custom/xmrig_cvn/xmrig_cvn.conf`.
 
@@ -38,11 +40,14 @@ Make a miner profile with the miner **custom**:
 
 | Field | Value |
 |---|---|
-| Custom miner URL | `https://github.com/kalashnikovski/cvn-xmrig/releases/download/cvn-6.26.0-2/xmrig_cvn-6.26.0_2_mmpos.tar.gz` |
+| Custom miner URL | `https://github.com/kalashnikovski/cvn-xmrig/releases/download/cvn-6.26.0-2/xmrig_cvn-6.26.0_2r1_mmpos.tar.gz` |
 | Command line | `./mmp-launch.sh --pool pool.example.org:18083 --user YOUR_CVN_ADDRESS` |
-| Platforms | the processor ones |
+| Platforms | the processor ones (`cpu_intel`, `cpu_amd`) |
+| API port | as it is. If mmpOS passes none, or nought, the miner uses 60170 |
 
-Options of XMRig may follow on the same line, for example `-t 8`.
+Options of XMRig may follow on the same line, for example `-t 8`. Not `-o`, `-u` or any option beginning `--http`.
+
+mmpOS fetches an address once. A mended package has a new name, ending `r2` and so on, and so a new address to put in the profile.
 
 Where mmpOS fills in a profile's pool and wallet, the command line can be written with its placeholders instead:
 
@@ -50,7 +55,7 @@ Where mmpOS fills in a profile's pool and wallet, the command line can be writte
 ./mmp-launch.sh --pool %pool_server%:%pool_port% --user %user% --password %password% --api-port %api_port%
 ```
 
-If a placeholder is not filled in, the miner is not started and its log says which value is missing. Then write the value itself, as in the table.
+If the pool's or the wallet's placeholder is not filled in, the miner is not started and its log says which value is missing. Then write the value itself, as in the table. A password or a port that is not filled in falls back to `x` and to 60170.
 
 ## RaveOS
 
@@ -68,8 +73,8 @@ Unpack the miner's own Linux download from https://github.com/kalashnikovski/cvn
 
 Each package holds the miner exactly as the project published it, and a few short scripts. Two ways to check one:
 
-- Compare its SHA-256 sum with the file `SHA256SUMS_RIG_PACKAGES` in the same release: `sha256sum xmrig_cvn-6.26.0_2.tar.gz`.
-- Build it again and compare. On Linux, with this repository fetched: `bash deploy/rigs/build_rig_packages.sh`. It fetches the miner, checks its sum against the one in [MINING_GUIDE.md](../../MINING_GUIDE.md), and packs. The result is the same, byte for byte, as the published package.
+- Compare its SHA-256 sum with the file `SHA256SUMS_RIG_PACKAGES` in the same release: `sha256sum xmrig_cvn-6.26.0_2r1.tar.gz`.
+- Build it again and compare. On Linux, with this repository fetched: `bash deploy/rigs/build_rig_packages.sh`. It fetches the miner, checks its sum against the one written in the script, which it first holds to the one in [MINING_GUIDE.md](../../MINING_GUIDE.md), and packs. The result is the same, byte for byte, as the published package.
 
 ## What is here
 
@@ -93,7 +98,7 @@ The workflow `.github/workflows/rigs.yml` runs the tests and builds the packages
 
 ## Not checked
 
-- **No real rig.** Neither package has been installed on HiveOS or mmpOS.
+- **No real rig.** Neither package has been installed on HiveOS or mmpOS. A reviewer did read HiveOS's own scripts and the miner's source, and found that HiveOS calls each script the way it is written here and that the miner accepts every option and sends every field these scripts read.
 - **The two speed scripts have never asked a running miner.** They are tested against an answer written from the miner's source code, which names the same fields HiveOS's own script for XMRig reads.
 - **mmpOS.** Its FAQ gives the form of the speed report, and `mmp-stats.sh` follows it. How a package is laid out, the settings file and the placeholders are taken from packages other projects publish for mmpOS, not from mmpOS's own words.
 - **HiveOS's "Hash algorithm" field.** Whether it may be left empty was not tried.

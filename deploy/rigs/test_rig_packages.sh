@@ -48,6 +48,7 @@ stand_in() {
 #!/usr/bin/env bash
 # A stand-in for the miner, XMRig-CVN, used by test_rig_packages.sh.
 printf '%s\n' "$@" > "$(dirname "$0")/started-with"
+echo "the stand-in for the miner was started"
 EOF
 	chmod +x "$1/xmrig"
 }
@@ -81,7 +82,7 @@ same "HiveOS: a flight sheet becomes the miner's options" "$(cat "$conf")" \
 
 bash "$hive/h-run.sh" > /dev/null
 same "HiveOS: the miner is started with exactly those options" "$(cat "$hive/started-with" 2> /dev/null)" "$(cat "$conf")"
-same "HiveOS: what the miner prints is kept in the log HiveOS reads" "$([[ -f $work/log/xmrig_cvn/xmrig_cvn.log ]] && echo kept)" "kept"
+same "HiveOS: what the miner prints is kept in the log HiveOS reads" "$(cat "$work/log/xmrig_cvn/xmrig_cvn.log" 2> /dev/null)" "the stand-in for the miner was started"
 
 (
 	CUSTOM_URL=$'pool-a.example.org:18083\npool-b.example.org:18083'
@@ -179,7 +180,7 @@ same "Building: both packages are built, and the script's own checks of them pas
 [[ $first -ne 0 ]] && sed 's/^/      /' "$work/first.log"
 
 alike="the same"
-for package in xmrig_cvn-6.26.0_2.tar.gz xmrig_cvn-6.26.0_2_mmpos.tar.gz SHA256SUMS_RIG_PACKAGES; do
+for package in xmrig_cvn-6.26.0_2r1.tar.gz xmrig_cvn-6.26.0_2r1_mmpos.tar.gz SHA256SUMS_RIG_PACKAGES; do
 	cmp -s "$work/first/$package" "$work/second/$package" || alike="$package differs"
 done
 same "Building: a second build gives the same bytes" "$alike" "the same"
@@ -210,7 +211,7 @@ hive_stats() {
 	)
 }
 
-none='{"air":[0,0,0],"busid":["cpu"],"hash":[0],"index":[0],"miner_name":"xmrig_cvn","miner_version":"6.26.0_2","shares":{"accepted":[0],"invalid":[0],"rejected":[0]},"units":"hs"}'
+none='{"air":[0,0,0],"busid":["cpu"],"hash":[0],"index":[0],"miner_name":"xmrig_cvn","miner_version":"6.26.0_2r1","shares":{"accepted":[0],"invalid":[0],"rejected":[0]},"units":"hs"}'
 
 if [[ -n $missing ]]; then
 	skipped="the speed scripts were not tested: this machine has no$missing"
@@ -229,7 +230,7 @@ else
 	echo 60170 > "$mmp/api-port"
 
 	same "mmpOS: the miner's speed and shares, as mmpOS asks for them" "$(bash "$mmp/mmp-stats.sh" 1 /dev/null | jq -S -c .)" \
-		'{"air":[41,0,2],"busid":["cpu"],"hash":[17900],"index":[0],"miner_name":"xmrig_cvn","miner_version":"6.26.0_2","shares":{"accepted":[41],"invalid":[0],"rejected":[2]},"units":"hs"}'
+		'{"air":[41,0,2],"busid":["cpu"],"hash":[17900],"index":[0],"miner_name":"xmrig_cvn","miner_version":"6.26.0_2r1","shares":{"accepted":[41],"invalid":[0],"rejected":[2]},"units":"hs"}'
 	same "HiveOS: the miner's speed and shares, as HiveOS asks for them" "$(hive_stats 'cpu-temp() { echo 55; }')" \
 		$'17.9\n{"ar":[41,2],"bus_numbers":[null],"fan":[null],"hs":[17900],"hs_units":"hs","temp":[55],"uptime":1234,"ver":"6.26.0-cvn"}'
 	same "HiveOS: with no temperature to read and an algorithm chosen in the flight sheet" "$(hive_stats 'cpu-temp() { return 1; }' 'CUSTOM_ALGO=randomx')" \
