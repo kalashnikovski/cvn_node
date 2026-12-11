@@ -120,6 +120,10 @@ h1 .gradient { background:linear-gradient(100deg, #fff 10%, #d9c4ff 48%, #a64fff
 .terminal-cursor { display:inline-block; width:7px; height:12px; margin-left:4px; vertical-align:-2px; background:#bd83ff; box-shadow:0 0 10px rgba(189,131,255,.7); animation:blink 1.1s steps(2,start) infinite; }
 @keyframes blink { to { opacity:0; } }
 
+/* The Chainquiry badge, between the landing and the figures. Its styles are here and not on the tags, which the page's content policy would refuse. */
+.listed-on { display:flex; justify-content:center; padding:0 0 34px; }
+.listed-on a { display:inline-block; max-width:100%; line-height:0; }
+.listed-on img { display:block; max-width:100%; height:auto; border:0; }
 .stats-wrap { padding:0 0 82px; }
 .stats { display:grid; grid-template-columns:repeat(4,1fr); border:1px solid var(--line); border-radius:20px; background:linear-gradient(120deg, rgba(26,19,54,.88), rgba(12,13,35,.82)); overflow:hidden; box-shadow:0 24px 70px rgba(0,0,0,.18); }
 .stat { padding:26px 28px; position:relative; }
