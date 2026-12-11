@@ -2,9 +2,11 @@ package node
 
 import (
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"hash/fnv"
 	"io"
 	"os"
 	"path/filepath"
@@ -128,6 +130,75 @@ func vaultAfterBlockInFile(tx *bbolt.Tx, block Block, vaultBefore int64) (int64,
 	return want, nil
 }
 
+// chainFileHasItsEnd says whether a file is as long as the database that
+// wrote it says it is. The database keeps its pages in a file and reads them
+// through the memory of the machine, and it does not look at how long the
+// file is: of a copy cut to half its length it reads pages that are not
+// there and the program ends in a fault, and of a copy with a hundred bytes
+// off its end it reads nothing amiss when those bytes were not in use (the
+// second outside review of the Rust program, part 3: the Rust program
+// refused both).
+//
+// So the file is asked before the database opens it. Its first two pages
+// each say how large a page is and how many pages are in use; the one
+// written last, of those whose sum is right, is believed. The file must
+// hold every page in use, and be whole pages and nothing more.
+func chainFileHasItsEnd(path string, size int64) error {
+	const (
+		pageHeader = 16         // a page's number, kind, count and overflow
+		metaSize   = 64         // what a first page says, with its sum
+		magic      = 0xED0CDAED // bbolt's mark
+	)
+	notOne := fmt.Errorf("%s is not a chain file, or is damaged: its first pages are not a database's", path)
+	file, err := os.Open(path)
+	if err != nil {
+		return fmt.Errorf("%s cannot be read: %v", path, err)
+	}
+	defer file.Close()
+
+	// What one of the two first pages says, if its mark and its sum are right.
+	read := func(at int64) (pageSize, pages, written uint64, ok bool) {
+		raw := make([]byte, metaSize)
+		if _, err := file.ReadAt(raw, at+pageHeader); err != nil {
+			return 0, 0, 0, false
+		}
+		if binary.LittleEndian.Uint32(raw[0:4]) != magic {
+			return 0, 0, 0, false
+		}
+		sum := fnv.New64a()
+		sum.Write(raw[:56])
+		if sum.Sum64() != binary.LittleEndian.Uint64(raw[56:64]) {
+			return 0, 0, 0, false
+		}
+		return uint64(binary.LittleEndian.Uint32(raw[8:12])), binary.LittleEndian.Uint64(raw[40:48]), binary.LittleEndian.Uint64(raw[48:56]), true
+	}
+
+	pageSize, pages, written, ok := read(0)
+	if !ok {
+		// The first page may be the one a write was cut off in. The second
+		// lies one page on, and how large a page is is not known without
+		// the first, so the sizes a system has are tried.
+		for _, tried := range []int64{4096, 8192, 16384, 65536} {
+			if pageSize, pages, written, ok = read(tried); ok && pageSize == uint64(tried) {
+				break
+			}
+			ok = false
+		}
+		if !ok {
+			return notOne
+		}
+	} else if secondSize, secondPages, secondWritten, secondOK := read(int64(pageSize)); secondOK && secondSize == pageSize && secondWritten > written {
+		pages = secondPages
+	}
+	if pageSize < 1024 || pageSize > 1<<20 || pages < 2 || pages > uint64(1)<<40 {
+		return notOne
+	}
+	if uint64(size) < pages*pageSize || uint64(size)%pageSize != 0 {
+		return fmt.Errorf("%s has lost its end, or was not copied whole: it is %d bytes long, and the chain in it is %d pages of %d bytes, which is %d. It is not a usable copy", path, size, pages, pageSize, pages*pageSize)
+	}
+	return nil
+}
+
 // checkChainFile opens a chain file without changing it and checks that it
 // is a whole chain of this network:
 //
@@ -152,6 +223,8 @@ func checkChainFile(path, wantGenesis string) (chainFileReport, error) {
 		return report, fmt.Errorf("%s cannot be read: %v", path, err)
 	} else if info.Size() == 0 {
 		return report, fmt.Errorf("%s is empty", path)
+	} else if err := chainFileHasItsEnd(path, info.Size()); err != nil {
+		return report, err
 	}
 	db, err := bbolt.Open(path, 0400, &bbolt.Options{ReadOnly: true, Timeout: 3 * time.Second})
 	if err != nil {
