@@ -139,6 +139,8 @@
 			}
 		} catch (error) {
 			txStatusMessage = `❌ The wallet could not send the transfer: ${error?.message ?? error}`;
+		} finally {
+			txPrivateKey = "";
 		}
 	}
 
@@ -168,7 +170,7 @@
 		txStatusMessage = "⏳ Combining coins...";
 		try {
 			const resultMessage = await CombineCoinsSubmit(feeOnOwnCoins(), String(txPrivateKey).trim());
-			if (resultMessage.includes("SUCCESS")) {
+			if (resultMessage.startsWith("SUCCESS")) {
 				txStatusMessage = `✅ ${resultMessage}`;
 				txPrivateKey = "";
 				updateNodeTelemetry();
@@ -177,6 +179,8 @@
 			}
 		} catch (error) {
 			txStatusMessage = `❌ The wallet could not combine the coins: ${error?.message ?? error}`;
+		} finally {
+			txPrivateKey = "";
 		}
 	}
 
@@ -216,7 +220,7 @@
 				}
 				resultMessage = await RenewCoinsSubmit(feeOnOwnCoins(), String(txPrivateKey).trim(), "all");
 			}
-			if (resultMessage.includes("SUCCESS")) {
+			if (resultMessage.startsWith("SUCCESS")) {
 				txStatusMessage = `✅ ${resultMessage}`;
 				txPrivateKey = "";
 				updateNodeTelemetry();
@@ -225,6 +229,8 @@
 			}
 		} catch (error) {
 			txStatusMessage = `❌ The wallet could not renew the coins: ${error?.message ?? error}`;
+		} finally {
+			txPrivateKey = "";
 		}
 	}
 
@@ -347,7 +353,7 @@
 					</div>
 					<label style="color: #8a8a9e; font-size: 0.72rem; line-height: 1.3; display: flex; gap: 0.4rem; align-items: flex-start;">
 						<input type="checkbox" bind:checked={payFeeOnOwnCoins} />
-						<span>Pay the fee above on each Combine and Renew transfer too. Leave this unticked to send them with no fee: a fifth of every block is kept for transfers that pay none.</span>
+						<span>Pay the fee above on each Combine and Renew transfer too. Leave this unticked to send them free: they cost nothing, and one fifth of the space in every block is reserved for free transfers, so they are still confirmed.</span>
 					</label>
 
 					{#if txStatusMessage}
