@@ -75,6 +75,8 @@ var blockRelay = struct {
 	announces   map[net.Conn]bool   // connections whose other end understands announcements
 	identities  map[net.Conn]string // connections -> the name the node at the other end gave itself
 	fetching    map[string]*blockFetch
+	// address -> the winning block last sent back to it (see sendWinnerBack).
+	wonAgainst map[string]string
 	// How many blocks are waiting for each parent to come, and how many in
 	// all (see placeAfterItsParent).
 	kept      map[string]int
@@ -122,6 +124,10 @@ const (
 	blockAnnouncersKept = 16
 	// blockFetchKept is how long an announced block is followed.
 	blockFetchKept = 30 * time.Second
+	// winnersSentBackKept is how many addresses are remembered as having
+	// been sent the winning block (see sendWinnerBack). Past it the memory
+	// is begun afresh.
+	winnersSentBackKept = 1024
 )
 
 // rememberBlockPassedOn keeps a block ready for nodes that ask for it. It
@@ -317,7 +323,11 @@ func followAnnouncedBlock(conn net.Conn, from string, announced blockAnnouncemen
 		fetch = nil
 	}
 	if fetch != nil {
-		if fetch.arrived.IsZero() {
+		// Those who announce a block are written down also while a copy of
+		// it is being looked at: if the copy proves no good they are asked
+		// in their turn (see announcedBlockWasNoGood). Nobody is asked while
+		// the copy is looked at.
+		{
 			line, heard := fetch.heard[from]
 			switch {
 			case !heard && preferred:
@@ -368,7 +378,7 @@ func followAnnouncedBlock(conn net.Conn, from string, announced blockAnnouncemen
 					fetch.waiting = append(fetch.waiting, blockAnnouncer{conn, from})
 				}
 			}
-			if len(fetch.waiting) > 0 && !fetch.following {
+			if fetch.arrived.IsZero() && len(fetch.waiting) > 0 && !fetch.following {
 				fetch.following = true
 				go askNextAnnouncer(announced)
 			}
@@ -454,7 +464,9 @@ func followAnnouncedBlock(conn net.Conn, from string, announced blockAnnouncemen
 
 // noteAnnouncedBlockArrived records that a copy of a block has come in. If
 // the block is one this node asked for after an announcement, it returns how
-// long ago it was first asked for. From then on nobody else is asked for it.
+// long ago it was first asked for. From then on nobody else is asked for it,
+// unless the copy proves no good (see announcedBlockWasNoGood): those still
+// waiting to be asked are kept for that.
 func noteAnnouncedBlockArrived(hash string) (sinceAsked time.Duration, asked bool) {
 	blockRelay.Lock()
 	defer blockRelay.Unlock()
@@ -463,8 +475,117 @@ func noteAnnouncedBlockArrived(hash string) (sinceAsked time.Duration, asked boo
 		return 0, false
 	}
 	fetch.arrived = time.Now()
-	fetch.waiting = nil
 	return fetch.arrived.Sub(fetch.began), true
+}
+
+// announcedBlockWasNoGood is called when the copy of an announced block
+// that came was checked and refused. A block is known by its identifier,
+// and the identifier does not look at everything in a block: a copy changed
+// where it does not look keeps the identifier and the proof and breaks a
+// rule. Such a copy used to end the matter. The block stayed marked as
+// arrived and those waiting to be asked had been dropped, and each of them
+// had announced the block once and would not announce it again, so one
+// neighbour sending a spoiled copy first kept a node from a good block until
+// the next one was found (number 90 in the Rust port's PARITY.md; the second
+// outside review of the Rust program, part 1, F-01).
+//
+// The block is marked as not yet come, and the next of those who announced
+// it is asked, as if the one who sent the copy had sent nothing.
+func announcedBlockWasNoGood(announced blockAnnouncement) {
+	blockRelay.Lock()
+	fetch := blockRelay.fetching[announced.Hash]
+	if fetch == nil || fetch.arrived.IsZero() {
+		blockRelay.Unlock()
+		return
+	}
+	fetch.arrived = time.Time{}
+	follow := len(fetch.waiting) > 0 && !fetch.following
+	if follow {
+		fetch.following = true
+	}
+	blockRelay.Unlock()
+	if follow {
+		go askNextAnnouncer(announced)
+	}
+}
+
+// sendWinnerBack sends this node's newest block to whoever sent it a block
+// that loses to it by the rule of rivals. The loser is dropped, and until
+// this was added nothing more was said: a block is passed on only once, so
+// a node that held the losing block went on holding it, and mining on it,
+// until the next block was found (seen on the development network on 6
+// December 2026, where a node sat on the losing block for 50 seconds).
+//
+// It goes down the connections open with that address, and nowhere else: a
+// node that sent a block and hung up is told by the next block. An address
+// is answered once for one winner, so that sending the same loser over and
+// over earns nothing.
+func sendWinnerBack(from string, winner Block) {
+	if from == "" {
+		return
+	}
+	raw, err := json.Marshal(winner)
+	if err != nil {
+		return
+	}
+	payload := "BLOCK_BROADCAST:" + string(raw)
+	announcement := ""
+	if len(payload) > announceBlocksOverBytes {
+		if short, err := json.Marshal(blockAnnouncement{Height: winner.Index, Hash: winner.Hash}); err == nil {
+			announcement = "BLOCK_ANNOUNCE:" + string(short)
+		}
+	}
+
+	type open struct {
+		conn net.Conn
+		host string
+	}
+	var connections []open
+	relaySubscribersMutex.RLock()
+	for conn, host := range relaySubscribers {
+		if limitKey(host) == from {
+			connections = append(connections, open{conn, host})
+		}
+	}
+	relaySubscribersMutex.RUnlock()
+
+	blockRelay.Lock()
+	if blockRelay.wonAgainst == nil || len(blockRelay.wonAgainst) >= winnersSentBackKept {
+		blockRelay.wonAgainst = make(map[string]string)
+	}
+	if blockRelay.wonAgainst[from] == winner.Hash {
+		blockRelay.Unlock()
+		return
+	}
+	blockRelay.wonAgainst[from] = winner.Hash
+	for conn, host := range blockRelay.uplinks {
+		if limitKey(host) == from {
+			connections = append(connections, open{conn, host})
+		}
+	}
+	messages := make([]string, len(connections))
+	sent := make(map[string]bool)
+	for i, connection := range connections {
+		// Two connections with one node carry it once (see
+		// sendOverOpenConnections).
+		if identity := blockRelay.identities[connection.conn]; identity != "" {
+			if sent[connection.host+"|"+identity] {
+				continue
+			}
+			sent[connection.host+"|"+identity] = true
+		}
+		messages[i] = payload
+		if announcement != "" && blockRelay.announces[connection.conn] {
+			messages[i] = announcement
+		}
+	}
+	blockRelay.Unlock()
+	for i, connection := range connections {
+		if messages[i] != "" && !peerIsBanned(connection.host) {
+			conn, message := connection.conn, messages[i]
+			inBackground(func() { writeFrame(conn, message) })
+		}
+	}
 }
 
 func askForAnnouncedBlock(announcer blockAnnouncer, announced blockAnnouncement) {
@@ -501,7 +622,11 @@ func askNextAnnouncer(announced blockAnnouncement) {
 		// another node now would only bring a second copy of the same block.
 		if held || !fetch.arrived.IsZero() || len(fetch.waiting) == 0 {
 			fetch.following = false
-			fetch.waiting = nil
+			if held || fetch.arrived.IsZero() {
+				fetch.waiting = nil
+			}
+			// (While a copy is being looked at, those waiting are kept:
+			// see announcedBlockWasNoGood.)
 			blockRelay.Unlock()
 			return
 		}

@@ -253,7 +253,12 @@ func processWireBlockFrom(incomingBlock Block, from string) {
 		return
 	}
 	began := time.Now()
-	placeWireBlock(incomingBlock, from)
+	if placeWireBlock(incomingBlock, from) {
+		// The copy was checked and refused. Whoever else announced this
+		// block may hold a good copy, and is asked (see
+		// announcedBlockWasNoGood).
+		announcedBlockWasNoGood(blockAnnouncement{Height: incomingBlock.Index, Hash: incomingBlock.Hash})
+	}
 	if askedFor {
 		outcome := "It was not placed on top of the chain."
 		if _, tip := latestTipID(); tip == incomingBlock.Hash {
@@ -267,10 +272,15 @@ func processWireBlockFrom(incomingBlock Block, from string) {
 // on top of the chain, beside the newest block as its rival, or nowhere, in
 // which case the node compares chains with others. `from` is the address it
 // came from, or "" when that is not known (see processWireBlockFrom).
-func placeWireBlock(incomingBlock Block, from string) {
+//
+// It says whether the block was checked against the chain and refused. That
+// is not said of a block left to a pass, of one that could not be checked
+// for this node's own damage, or of a rival that lost by the rule of rivals:
+// only of a copy that breaks a rule, which another node may hold whole.
+func placeWireBlock(incomingBlock Block, from string) (refused bool) {
 	if atomic.LoadInt32(&IsSyncingActive) == 1 {
 		atomic.StoreInt32(&blockMissedDuringPass, 1)
-		return
+		return false
 	}
 	StateMutex.Lock()
 	currentTip := GetLatestBlockInternal()
@@ -278,14 +288,14 @@ func placeWireBlock(incomingBlock Block, from string) {
 	if incomingBlock.Index == currentTip.Index+1 {
 		if incomingBlock.PrevHash != currentTip.Hash {
 			requestSyncPassForBlock()
-			return
+			return false
 		}
 		placed, verdict := placeOnTipJudged(incomingBlock)
 		holdSenderToBlock(from, incomingBlock, placed, verdict)
 		if placed {
 			inBackground(func() { BroadcastNewBlock(incomingBlock) })
 		}
-		return
+		return verdict == blockBreaksARule
 	}
 	if incomingBlock.Index == currentTip.Index && incomingBlock.Hash != currentTip.Hash &&
 		incomingBlock.PrevHash == currentTip.PrevHash {
@@ -299,7 +309,11 @@ func placeWireBlock(incomingBlock Block, from string) {
 		// is a real rival and the height is counted as a race.
 		if siblingWins(currentTip, incomingBlock) {
 			noteBlockRace(incomingBlock.Index, currentTip.Index, currentTip.Hash, incomingBlock.Hash)
-			return
+			// Whoever sent the loser is on it, or was: it is sent the
+			// winner, which it would otherwise not hear of until the next
+			// block (see sendWinnerBack).
+			sendWinnerBack(from, currentTip)
+			return false
 		}
 		StateMutex.Lock()
 		if atomic.LoadInt32(&IsSyncingActive) == 1 {
@@ -307,7 +321,7 @@ func placeWireBlock(incomingBlock Block, from string) {
 			// newest block is the pass's to change now.
 			StateMutex.Unlock()
 			atomic.StoreInt32(&blockMissedDuringPass, 1)
-			return
+			return false
 		}
 		liveTip := GetLatestBlockInternal()
 		adopted, verdict := false, blockNotJudged
@@ -334,9 +348,10 @@ func placeWireBlock(incomingBlock Block, from string) {
 			noteBlockRace(incomingBlock.Index, currentTip.Index, incomingBlock.Hash, currentTip.Hash)
 			fmt.Printf("🔄 [TIP SWITCH] Height %d: adopted competing block %.16s (more work or lower hash) over local %.16s\n", incomingBlock.Index, incomingBlock.Hash, currentTip.Hash)
 		}
-		return
+		return verdict == blockBreaksARule
 	}
 	ProcessIncomingNetworkBlock(incomingBlock)
+	return false
 }
 
 // runChainLagWatchdog is a safety net for a node that has silently fallen
