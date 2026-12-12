@@ -2,6 +2,8 @@
 
 Last reviewed against the code: 29 November 2026 (release candidate 13, and what has been added to the source since).
 
+**Since 11 December 2026 the development network is no longer run by this program.** It was begun afresh that day from Bitcoin block 979721 by the Rust writing of CVN (https://github.com/kalashnikovski/cvn_rust), with three rules this program does not have, and the six seeds and the pool moved to it on 11 and 12 December. A node of this program takes none of the new network's blocks. What this page says was seen on the development network was seen on the chains this program ran, up to that day; nothing below has been reviewed since 29 November. Which parts have been written again, and what is still missing there, is in the Rust repository's [ROADMAP.md](https://github.com/kalashnikovski/cvn_rust/blob/main/ROADMAP.md). The rules and the plan for the chain on this page stand as they are.
+
 A box is ticked only when the feature is built **and** has been seen working on a live network. Today that means the development network (`devnet`), run across a miner, six seed servers on three continents and testers' machines; the CVN Testnet has not started. The development network was started afresh on 27 November 2026 under release candidate 13, and its earlier coins are gone. Where this page says something was seen on the development network, it was seen on an earlier chain of it, before that restart, unless it says otherwise. Since the restart an outside tester on Linux has mined beside the project's own miner; what this page says was seen on "the present chain" was seen there. Everything else says what exists and what is missing.
 
 ## Phase 1: A working chain (test network)
