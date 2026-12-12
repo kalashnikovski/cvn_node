@@ -2,6 +2,8 @@
 
 This guide applies to every CVN network: the development network today, and the public test network and mainnet when they launch. All of them mine with RandomX.
 
+**Since 11 December 2026 the project's development network is run by the Rust writing of CVN, and a node of this program cannot join it.** To mine there, use that program's package and [its MINING_GUIDE.md](https://github.com/kalashnikovski/cvn_rust/blob/main/MINING_GUIDE.md). The fast miner, large pages and the processor tuning are the same for both.
+
 Sections 1 to 4 are about mining by yourself, with your own node. Section 5 is about mining at a pool.
 
 ## 1. Two miners to choose from

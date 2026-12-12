@@ -232,13 +232,15 @@ The program runs on one network at a time.
 | Network | How to choose it | What it is |
 |---|---|---|
 | `cvn_testnet` | nothing; it is the default | The CVN Testnet: the public test of the launch rules. **Not started yet.** Its start will be announced as a Bitcoin block height. Once it is announced, start your miner on it any time beforehand: it waits, and begins by itself at the same moment as everyone else. |
-| `devnet` | add `--network devnet` | The development network for the launch rules. It has no public seeds and may be wiped at any time. |
+| `devnet` | add `--network devnet` | The development network for the launch rules. It has no public seeds and may be wiped at any time. Since 11 December 2026 the one the project runs cannot be joined with this program (see below). |
 
 The same option works for the wallet, for example `./cvn_node --network devnet --wallet` or `LaunchWallet.bat --network devnet`. Each network keeps its own database file and uses its own ports, so they do not interfere.
 
 **For any network other than the CVN Testnet, give the option every time, including when you create a wallet.** Every command in this guide that has no `--network` runs on the CVN Testnet, and so does a double-click on `LaunchMiner.bat` or `LaunchWallet.bat`. Each network has its own wallet file and its own chain. The program refuses a network name it does not know. In particular there is no network called `mainnet` or `testnet`: the CVN Testnet is `cvn_testnet`.
 
 ### Joining the development network
+
+**Since 11 December 2026 the project's development network cannot be joined with this program.** It was started afresh that day by the Rust writing of CVN, with three rules this program does not have, and a node of this program takes none of its blocks. To join it, use that program: its packages are at https://github.com/kalashnikovski/cvn_rust/releases, and [its Installation_Guide.md](https://github.com/kalashnikovski/cvn_rust/blob/main/Installation_Guide.md) gives the steps. What follows still holds for a development network of your own made with this program.
 
 The development network (`devnet`) is run by invitation. Whoever runs it gives you two things:
 

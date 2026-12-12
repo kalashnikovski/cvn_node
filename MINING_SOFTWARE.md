@@ -4,7 +4,7 @@ This page is for someone adding Covenant Standard (CVN) to a mining program or a
 
 Every value on this page is worked out again by the project's automatic tests on each change (`node/mining_software_page_test.go` and `internal/randomx/mining_software_page_test.go`). If the program and this page disagreed, those tests would fail.
 
-**Status.** CVN has not launched. Its rules run today on a development network. A public test network, the CVN Testnet, comes next, and its coins will have no value. The proof of work is the same on every CVN network, so support written for one serves the others.
+**Status.** CVN has not launched. Its rules run today on a development network. Since 11 December 2026 that network is run by the Rust writing of CVN (https://github.com/kalashnikovski/cvn_rust), where a key's programs are made as published RandomX makes them; this program's engine differs from published RandomX for a few rare keys. A public test network, the CVN Testnet, comes next, and its coins will have no value. The proof of work is the same on every CVN network, so support written for one serves the others.
 
 ## 1. In short
 

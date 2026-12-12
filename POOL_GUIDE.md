@@ -68,6 +68,8 @@ bash install_pool.sh cvn_testnet CVN_POOL_ADDRESS
 
 On `devnet`, which has no seeds of its own, add the other machines' addresses: `bash install_pool.sh devnet CVN_POOL_ADDRESS HOST,HOST,...`
 
+Since 11 December 2026 the project's development network is run by the Rust writing of CVN (https://github.com/kalashnikovski/cvn_rust), and a pool of this program cannot join it. That program runs a pool with the same options (`--pool`, `--pool-pay`); it has no script like this one for setting it up.
+
 The script:
 
 - builds the program in `/opt/cvn_node`;

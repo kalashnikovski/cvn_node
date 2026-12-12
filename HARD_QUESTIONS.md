@@ -4,7 +4,7 @@ These are the questions a sceptic would ask about Covenant Standard, each with a
 
 The maintainer does not hold live sessions. Questions are answered in writing, here and on the project's [Discord server](https://discord.gg/7YZwyjnAvF), where an answer stays for everyone to read. A question that belongs on this page and is not here can be asked there.
 
-**Status.** CVN has not launched. Its rules run today on a development network. The CVN Testnet, a public test whose coins will have no value, has not been scheduled.
+**Status.** CVN has not launched. Its rules run today on a development network. Since 11 December 2026 that network is run by the Rust writing of CVN (https://github.com/kalashnikovski/cvn_rust), with three rules this program does not have. None of the three changes what a coin, a reward or a fee is. A node of this program cannot join it. The CVN Testnet, a public test whose coins will have no value, has not been scheduled.
 
 ## About the start
 

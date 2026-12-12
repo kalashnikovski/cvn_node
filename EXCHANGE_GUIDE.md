@@ -9,7 +9,7 @@ Covenant Standard is written from scratch. It is not a copy of Bitcoin, Monero o
 3. know when a deposit is final (section 5);
 4. send withdrawals (section 6).
 
-> **Status.** The main network has not started, and nothing in this project has a price. The rules described here run today on a development network, and next on a public test, the CVN Testnet, whose coins have no value. Do not list or sell the coins of a test network. The guide is written now so that it can be tried on the test networks; the main network will work the same way.
+> **Status.** The main network has not started, and nothing in this project has a price. The rules described here run today on a development network, which since 11 December 2026 is run by the Rust writing of CVN (https://github.com/kalashnikovski/cvn_rust) and cannot be joined with this program, and next on a public test, the CVN Testnet, whose coins have no value. Do not list or sell the coins of a test network. The guide is written now so that it can be tried on the test networks; the main network will work the same way.
 
 Every statement in it was checked against the program's code at the commit that added this file. What has not been tried is said in section 10.
 
@@ -388,7 +388,7 @@ Two details, so that nothing surprises you:
 - **Every seed is run by one person today,** the project's maintainer. Section 2 says what that means for checking your node, and section 5 what it means for a node that has just started.
 - **A node that does not mine keeps a waiting transfer until it is restarted** (section 6.5). That is how the program is today, not a rule of the chain.
 - **The main network does not exist yet.** Its name, ports and first block will be published with its start.
-- **The program is being rewritten in Rust,** to give the same answers as the Go program described here. If an answer ever differs, that is a fault in the Rust program.
+- **The program has been written again in Rust,** to give the same answers as the Go program described here. If an answer ever differs, that is a fault in the Rust program. Since 11 December 2026 the development network is run by the Rust program alone, with three rules this one does not have; [its EXCHANGE_GUIDE.md](https://github.com/kalashnikovski/cvn_rust/blob/main/EXCHANGE_GUIDE.md) says which of this guide's calls it answers and what is different.
 - **The explorer is not yet run publicly by the project.** Its source is public, and you can run your own.
 
 ## 11. Reporting a problem

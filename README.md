@@ -8,7 +8,7 @@ Website: https://covenantstandard.online. The seed nodes, what each holds, and t
 
 The project has two accounts and no others: [@CVNStandard](https://x.com/CVNStandard) on X, and a [Discord server](https://discord.gg/7YZwyjnAvF) for questions and for people testing. It sends no email.
 
-> **Status: before the public test.** The CVN Testnet, the public test of the launch rules, has not started yet. Its start will be announced as a Bitcoin block height, and everyone begins from zero at that block. Until then the rules are being rehearsed on a development network (`devnet`), which is joined by invitation ([Installation_Guide.md](Installation_Guide.md), section 7). The first test network (`testnet-1`) has been retired. The development network was started afresh on 27 November 2026, and the coins on it from before are gone. Coins on all of these have no value. Mine to help test, not to accumulate.
+> **Status: before the public test.** The CVN Testnet, the public test of the launch rules, has not started yet. Its start will be announced as a Bitcoin block height, and everyone begins from zero at that block. Until then the rules are being rehearsed on a development network (`devnet`). The first test network (`testnet-1`) has been retired. The development network was started afresh on 27 November 2026, and again on 11 December 2026, and the coins on it from before are gone. **Since 11 December 2026 the development network is run by the Rust writing of CVN, and a node of this program cannot join it.** It has three rules this program does not have; none of them changes what a coin, a reward or a fee is. To take part, use the release at https://github.com/kalashnikovski/cvn_rust/releases. This repository holds the program the development network ran on until then, and the pages about the chain itself. Coins on all of these have no value. Mine to help test, not to accumulate.
 
 ## What works today
 
@@ -129,7 +129,7 @@ How anyone can check each of these for themselves, with a script that checks a r
 | Lost coins | 20% of any coin unmoved for 7 years is set aside. Its owner has 7 more years to take it back; after that it returns to miners over time |
 | Pre-mine | None |
 
-The launch rules run on a separate development network (`--network devnet`). The public test of them, the CVN Testnet (`--network cvn_testnet`), is defined but not started; its start will be announced as a Bitcoin block height.
+The launch rules run on a separate development network (`--network devnet`), which since 11 December 2026 is run by the Rust program alone (see the status at the top). The public test of them, the CVN Testnet (`--network cvn_testnet`), is defined but not started; its start will be announced as a Bitcoin block height.
 
 ## Building and testing
 

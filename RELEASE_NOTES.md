@@ -1,5 +1,7 @@
 Release candidate 13. A test release: the CVN Testnet has not started, and coins on any CVN test network have no value and carry over to nothing.
 
+**Since 11 December 2026 this release cannot join the project's development network.** That network was started afresh by the Rust writing of CVN, with three rules this program does not have. The release to run there is at https://github.com/kalashnikovski/cvn_rust/releases.
+
 **This release changes the rules, in four places, and it does not agree with release candidate 12 or with any release before it.** A network that runs it must be started afresh. A chain file written by an older release is not carried over, and this program refuses it when it starts. Every machine on a network must run this release, because an older program refuses some of the blocks this one accepts. The development network (`devnet`) starts again from its first block, and the coins on it from before are gone. They had no value. Wallets are not touched: an address and its private key work as before.
 
 The rest of what is new: a node can now be a pool, and a miner can mine at one; a backup is worked out again from its blocks before it is put back; a node refuses to start on a chain file it cannot trust; and a security audit of the whole program found five faults, all now fixed. All of it has been read by AI reviewers and by nobody else. "What is known and not done", near the end, is the part to read before relying on any of it.

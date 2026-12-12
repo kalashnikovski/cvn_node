@@ -4,7 +4,7 @@ A coin is launched fairly when three things are true. Nobody mined before everyb
 
 This page says how Covenant Standard is built to meet each of those, where the rule is in the code, and how you can check it yourself without taking anyone's word. It ends with what the design does not promise.
 
-**Status.** These rules run today on a development network. The public test, the CVN Testnet, has not been scheduled. Its coins will have no value. The main network will start the same way, later, from zero for everyone.
+**Status.** These rules run today on a development network. Since 11 December 2026 that network is run by the Rust writing of CVN (https://github.com/kalashnikovski/cvn_rust), with three rules this program does not have. None of the three changes what a coin, a reward or a fee is. A node of this program cannot join it. The public test, the CVN Testnet, has not been scheduled. Its coins will have no value. The main network will start the same way, later, from zero for everyone.
 
 ## 1. Nobody can mine before the start
 

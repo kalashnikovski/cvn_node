@@ -2,7 +2,7 @@
 
 A rule of the chain decides which blocks and transfers are valid. If such a rule changes, every miner, pool, exchange and node has to change programs before it takes effect, or be left behind. This page says how much warning they get, where it is given, and what each of them should do.
 
-**Status.** CVN has not launched. No rule has ever been changed on a public CVN network, so this procedure has not been used. On the development network every rule change so far has meant starting the network afresh.
+**Status.** CVN has not launched. No rule has ever been changed on a public CVN network, so this procedure has not been used. On the development network every rule change so far has meant starting the network afresh. The latest was on 11 December 2026: it was started afresh by the Rust writing of CVN (https://github.com/kalashnikovski/cvn_rust) with three rules this program does not have, and a node of this program cannot join it. What is particular to that program is in [its own UPGRADES.md](https://github.com/kalashnikovski/cvn_rust/blob/main/UPGRADES.md). This page is the one that counts for how a change is announced, whichever program a node runs.
 
 ## 1. What cannot happen
 
