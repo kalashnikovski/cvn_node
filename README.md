@@ -1,6 +1,6 @@
 # Covenant Standard (CVN)
 
-<img src="site/logo.png" alt="Covenant Standard" width="96">
+<img src="https://covenantstandard.online/logo.png" alt="Covenant Standard" width="96">
 
 Covenant Standard is a proof-of-work blockchain written from scratch in Go. It is built for fair, open mining on ordinary home computers: no pre-mine, no founder allocation, no investor sale.
 
