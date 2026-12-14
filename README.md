@@ -1,5 +1,7 @@
 # Covenant Standard (CVN)
 
+> **This program is frozen.** It is the first writing of Covenant Standard, in Go, and ran the development network until 11 December 2026. It has been superseded by the Rust program at https://github.com/kalashnikovski/cvn_rust, which runs the network now and is where all further work happens. A node of this program cannot join the network. This repository is kept, unchanged, as the reference the Rust program is checked against. Its last state is the tag `v5.0.0-go-final`. Releases, the website's pages and security reports are at the Rust repository.
+
 <img src="https://covenantstandard.online/logo.png" alt="Covenant Standard" width="96">
 
 Covenant Standard is a proof-of-work blockchain written from scratch in Go. It is built for fair, open mining on ordinary home computers: no pre-mine, no founder allocation, no investor sale.
