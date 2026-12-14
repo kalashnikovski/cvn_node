@@ -35,7 +35,7 @@ jobs:
       # The built wallet screens kept in the repository are compiled into the
       # program. They must be exactly what their source builds to, so that
       # nothing in the program is taken on trust.
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
       - name: Check the wallet screens against their source
@@ -87,7 +87,7 @@ jobs:
       # A tag with "-rc" in it is a release candidate and is published as a
       # pre-release, so that it is never shown as the latest version. The
       # release's text is RELEASE_NOTES.md as it stands at the tag.
-      - uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
+      - uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         with:
           prerelease: ${{ contains(github.ref_name, '-rc') }}
           body_path: RELEASE_NOTES.md
@@ -134,7 +134,7 @@ jobs:
           sha256sum cvn_node_linux_amd64.tar.gz cvn_node_linux_arm64.tar.gz > SHA256SUMS_linux.txt
           (cd package && sha256sum cvn_node_linux_amd64/cvn_node cvn_node_linux_arm64/cvn_node) >> SHA256SUMS_linux.txt
 
-      - uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
+      - uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         with:
           prerelease: ${{ contains(github.ref_name, '-rc') }}
           body_path: RELEASE_NOTES.md
